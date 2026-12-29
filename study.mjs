@@ -1,0 +1,638 @@
+import { archivedCheckpointGroups, archivedCheckpointLabels, checkpointPhrasesPerLesson, courseCheckpoints,
+  courseItems, courseLessons, courseStages, introCurriculum, lessonCurriculum } from './course.mjs';
+import { allCards, revisedCityIds, skillByCard, skillById } from './practice.mjs';
+
+const day = 24 * 60 * 60 * 1000;
+const reviewIntervals = [1, 3, 7];
+const reviewScheduleVersion = 2;
+export const legacyDictationKey = 'day1-dictation';
+export const checkpointQuestionTimeLimitMs = 15 * 1000;
+export const checkpointPassScore = 31;
+
+// Web Speech usually exposes a voice name and language, but no gender field.
+function voiceRole(voice) {
+  const gender = voice.gender?.toLowerCase();
+  if (gender === 'male' || gender === 'female') return gender;
+  if (/\b(elsa|isabella|giulia|alice|federica|paola|lucia|bianca|carla|female)\b/i.test(voice.name)) return 'female';
+  if (/\b(cosimo|diego|giuseppe|luca|giorgio|marco|riccardo|adriano|male)\b/i.test(voice.name)) return 'male';
+  return '';
+}
+
+export function italianVoice(voices, speaker) {
+  const italian = voices.filter(v => /^it(?:[-_]|$)/i.test(v.lang));
+  if (!speaker) return italian[0];
+  const matches = italian.filter(v => voiceRole(v) === speaker);
+  return matches.find(v => v.localService) ?? matches[0] ?? italian.find(v => !voiceRole(v)) ?? italian[0];
+}
+
+export function createState() {
+  return {
+    sessions: {}, results: {}, review: {}, reviewScheduleVersion, practicedLessonCards: {},
+    completedLessonSteps: {}, lessonChecks: {}, dayWriting: {}, previousPractice: {},
+    attempts: { total: 0, correct: 0 },
+  };
+}
+
+function normalize(answer, cityWords = []) {
+  const normalized = answer.normalize('NFC').toLocaleLowerCase('it')
+    .replace(/[‘’`ʼ]/g, "'")
+    .replace(/\s*'\s*/g, "'")
+    .replace(/\bvent'anni\b/g, 'venti anni')
+    .replace(/\btrent'anni\b/g, 'trenta anni')
+    .replace(/[^\p{L}\p{N}'\s]/gu, ' ')
+    .trim().replace(/\s+/g, ' ');
+  if (!cityWords.length) return normalized;
+  return normalized.split(' ').map(word => {
+    const entry = cityWords.find(cityWord => cityWord.aliases.includes(word));
+    return entry ? entry.it.toLocaleLowerCase('it') : word;
+  }).join(' ');
+}
+
+function withoutAccents(answer) {
+  return answer.normalize('NFD').replace(/\p{M}/gu, '');
+}
+
+export function gradeAnswer(answer, choices, cityWords = []) {
+  const candidate = normalize(answer, cityWords);
+  if (!candidate) return 'empty';
+  const accepted = choices.map(normalize);
+  if (accepted.includes(candidate)) return 'correct';
+  const unaccented = withoutAccents(candidate);
+  return accepted.some(choice => withoutAccents(choice) === unaccented) ? 'accent' : 'incorrect';
+}
+
+function words(text, cityWords = []) {
+  return [...text.matchAll(/[\p{L}\p{N}]+(?:['’‘`ʼ][\p{L}\p{N}]+)*['’‘`ʼ]?/gu)].map(match => ({
+    value: normalize(match[0], cityWords), original: match[0], index: match.index, length: match[0].length,
+  }));
+}
+
+function compareWords(answer, expected) {
+  const columns = expected.length + 1;
+  const table = Array.from({ length: answer.length + 1 }, (_, i) => {
+    const row = Array(columns).fill(0);
+    row[0] = i;
+    return row;
+  });
+  for (let j = 1; j < columns; j++) table[0][j] = j;
+  for (let i = 1; i <= answer.length; i++) {
+    for (let j = 1; j < columns; j++) {
+      const same = answer[i - 1].value === expected[j - 1].value;
+      table[i][j] = Math.min(table[i - 1][j] + 1, table[i][j - 1] + 1, table[i - 1][j - 1] + Number(!same));
+    }
+  }
+
+  const answerChanges = new Set();
+  const expectedChanges = new Set();
+  let i = answer.length;
+  let j = expected.length;
+  const cost = table[i][j];
+  while (i || j) {
+    if (i && j && answer[i - 1].value === expected[j - 1].value && table[i][j] === table[i - 1][j - 1]) {
+      i--;
+      j--;
+    } else if (i && j && table[i][j] === table[i - 1][j - 1] + 1) {
+      answerChanges.add(--i);
+      expectedChanges.add(--j);
+    } else if (i && table[i][j] === table[i - 1][j] + 1) {
+      answerChanges.add(--i);
+    } else {
+      expectedChanges.add(--j);
+    }
+  }
+  return { cost, answerChanges, expectedChanges };
+}
+
+function markedParts(text, tokens, changes) {
+  const parts = [];
+  let start = 0;
+  tokens.forEach((token, i) => {
+    if (!changes.has(i)) return;
+    const end = token.index + token.length;
+    if (token.index > start) parts.push({ text: text.slice(start, token.index), changed: false });
+    parts.push({ text: text.slice(token.index, end), changed: true });
+    start = end;
+  });
+  if (start < text.length) parts.push({ text: text.slice(start), changed: false });
+  return parts;
+}
+
+function diagnostic(answer, expected, diff, grade) {
+  const given = answer.map(word => word.value);
+  const model = expected.map(word => word.value);
+  const wrong = given.filter((_, i) => diff.answerChanges.has(i));
+  const missing = model.filter((_, i) => diff.expectedChanges.has(i));
+  const input = given.join(' ');
+
+  if (grade === 'accent') {
+    if (missing.includes('è') && wrong.includes('e')) return 'È with an accent means “is”. E without an accent means “and”.';
+    if (missing.includes('e') && wrong.includes('è')) return 'Use e for “and” here. È with an accent means “is”.';
+    const affected = expected.filter((_, i) => diff.expectedChanges.has(i)).map(word => `«${word.value}»`);
+    return `Check the accent in ${affected.join(', ')}.`;
+  }
+  if (missing.includes('vorrei') && wrong.includes('voglio')) return 'Use vorrei for the polite “I’d like”. Voglio is more direct and means “I want”.';
+  if (missing.includes('voglio') && wrong.includes('vorrei')) return 'The prompt says “I want”, which is voglio. Vorrei means “I’d like”.';
+  if (missing.includes('so') && wrong.includes('posso')) return 'Use so with an infinitive for a skill. Posso describes a possibility or permission.';
+  if (missing.includes('posso') && wrong.includes('so')) return 'Use posso with an infinitive for a possibility or permission. So describes a skill.';
+  if (missing.includes('possiamo') && wrong.includes('posso')) return 'Posso means “I can”. For “we can”, use possiamo.';
+  if (missing.includes('piacciono') && wrong.includes('piace')) return 'Use piacciono with a plural noun. Piace works for one thing or an activity.';
+  if (missing.includes('piace') && wrong.includes('piacciono')) return 'Use piace for one thing or an activity. Piacciono is for several things.';
+  if (missing.includes('mi') && !given.includes('mi') && /\b(?:piace|piacciono)\b/.test(input)) return 'Put mi before piace or piacciono to say “I like”.';
+  if (missing.includes('mi') && /\bchiamo\b/.test(input) && model.includes('chiamo')) return 'Remember the mi before chiamo in mi chiamo.';
+  if (missing.includes('non')) {
+    if (!given.includes('non')) return 'The sentence is negative. Put non before the verb or before the whole phrase mi piace.';
+    if (/\b(?:parlo|vivo|lavoro|studio|voglio|posso|so|piace) non\b/.test(input)) return 'Put non before the verb or before the whole phrase mi piace.';
+  }
+  if (missing.includes('perché') && wrong.includes('perche')) return 'Use é in perché. This word links a statement to its reason.';
+  if (missing.includes('di') && /\bsono (?:a|da|in)\b/.test(input) && model.join(' ').includes('sono di')) return 'Use sono di to say where you’re from. Sono a tells us where you are now.';
+
+  for (const [i, word] of model.entries()) {
+    if (!diff.expectedChanges.has(i) || !model[i + 1]) continue;
+    const next = model[i + 1];
+    const used = given[given.indexOf(next) - 1];
+    if ((word === 'a' && used === 'in') || (word === 'in' && used === 'a')) {
+      return `Check the preposition. Use “${word} ${expected[i + 1].original}” here.`;
+    }
+    const forms = ['questo', 'questa', 'questi', 'queste'];
+    if (forms.includes(word) && forms.includes(used) && used !== word) {
+      return `The word for “this” or “these” must agree with the noun. Use “${word} ${next}” here.`;
+    }
+  }
+  return '';
+}
+
+export function explainAnswer(text, card, grade) {
+  if (!text) return { expected: card.answers[0], answerParts: [], expectedParts: [{ text: card.answers[0], changed: false }], message: '' };
+  const answerWords = words(text, card.cityWords);
+  const candidates = card.answers.map(answer => ({ answer, tokens: words(answer) }));
+  const normalized = normalize(text, card.cityWords);
+  const matching = grade === 'correct'
+    ? candidates.filter(candidate => normalize(candidate.answer) === normalized)
+    : grade === 'accent'
+      ? candidates.filter(candidate => withoutAccents(normalize(candidate.answer)) === withoutAccents(normalized))
+      : candidates;
+  let best;
+  for (const candidate of matching.length ? matching : candidates) {
+    const diff = compareWords(answerWords, candidate.tokens);
+    if (!best || diff.cost < best.diff.cost) best = { ...candidate, diff };
+  }
+  const highlight = grade !== 'correct';
+  return {
+    expected: best.answer,
+    answerParts: markedParts(text, answerWords, highlight ? best.diff.answerChanges : new Set()),
+    expectedParts: markedParts(best.answer, best.tokens, highlight ? best.diff.expectedChanges : new Set()),
+    message: highlight ? diagnostic(answerWords, best.tokens, best.diff, grade) : '',
+  };
+}
+
+function currentCardId(id) {
+  return revisedCityIds.get(id) ?? id;
+}
+
+export function isUnaided(attempt) {
+  return attempt.grade === 'correct' && !attempt.hint && !attempt.late;
+}
+
+export function addSessionAnswer(session, attempt, now = Date.now()) {
+  if (session.mode === 'test') {
+    // Keep the language grade for feedback, but award no point after the deadline.
+    if (checkpointTimeLeft(session, now) <= 0) attempt = { ...attempt, late: true };
+    session.questionStartedAt = now;
+  }
+  session.answers.push(attempt);
+  if (session.mode !== 'test' && !isUnaided(attempt)) session.ids.push(currentCardId(attempt.id));
+}
+
+export function correctActivityAnswers(set, result) {
+  const correct = new Map();
+  for (const answer of result?.answers ?? []) {
+    if (!isUnaided(answer)) continue;
+    const id = currentCardId(answer.id);
+    correct.set(id, id === answer.id ? answer : { ...answer, id });
+  }
+  return set.cards.flatMap(({ id }) => correct.has(id) ? [correct.get(id)] : []);
+}
+
+export function translationSetsForLesson(lesson) {
+  return [
+    { id: `lesson-${lesson.id}`, title: 'Lesson phrases', cards: lesson.cards },
+    ...lessonCurriculum[lesson.id].translationSets,
+  ];
+}
+
+export function extendTranslationSession(state, sets, key, session) {
+  if (session.fullTranslation) return;
+  const passedSets = session.repeatReinforcement ? sets.slice(0, sets.findIndex(set => set.id === key)) : sets;
+  const credit = passedSets.filter(set => set.id !== key)
+    .flatMap(set => correctActivityAnswers(set, state.results[set.id]));
+  const credited = [...(session.credited ?? []), ...credit];
+  const included = new Set([...session.ids, ...credited.map(({ id }) => id)].map(currentCardId));
+  const otherIds = sets.flatMap(set => set.cards).map(({ id }) => id).filter(id => !included.has(id));
+  session.ids.push(...otherIds);
+  if (credit.length) session.credited = credited;
+  session.fullTranslation = true;
+}
+
+function shuffle(cards, random) {
+  for (let index = cards.length - 1; index > 0; index--) {
+    const other = Math.floor(random() * (index + 1));
+    [cards[index], cards[other]] = [cards[other], cards[index]];
+  }
+  return cards;
+}
+
+export function checkpointSize(checkpoint) {
+  return checkpoint.lessons.length * checkpointPhrasesPerLesson;
+}
+
+export function drawCheckpoint(checkpoint, previousIds = [], random = Math.random) {
+  const previous = new Set(previousIds);
+  const pools = checkpoint.lessons.map(lesson => shuffle(translationSetsForLesson(lesson).flatMap(set => set.cards), random));
+  const cards = pools.flatMap(pool => pool.slice(0, checkpointPhrasesPerLesson));
+  if (cards.every(card => previous.has(card.id))) {
+    const index = pools.findIndex(pool => pool.length > checkpointPhrasesPerLesson);
+    if (index !== -1) cards[(index + 1) * checkpointPhrasesPerLesson - 1] = pools[index][checkpointPhrasesPerLesson];
+  }
+  return shuffle(cards, random);
+}
+
+export function checkpointTimeLeft(session, now) {
+  const elapsed = Math.max(0, now - session.questionStartedAt);
+  return checkpointQuestionTimeLimitMs - elapsed;
+}
+
+export function finishCheckpoint(state, session, now) {
+  const { answers } = session;
+  const total = session.ids.length;
+  if (answers.length !== total) return false;
+
+  for (const attempt of answers) recordAttempt(state, attempt, now);
+  state.results[session.key] = {
+    title: session.title, mode: session.mode, answers, total, correct: answers.filter(isUnaided).length,
+    date: now, durationMs: Math.max(0, now - session.startedAt), timedOut: false,
+  };
+  return true;
+}
+
+export function lessonStageIds(lesson) {
+  const { speaking, writing } = lessonCurriculum[lesson.id];
+  return ['learn', 'translate', 'listen', ...(speaking ? ['speak'] : []), ...(writing ? ['write'] : [])];
+}
+
+export function lessonCheckKeys(lesson, step) {
+  const { listening, speaking, reading, writing } = lessonCurriculum[lesson.id];
+  if (step === 'listen') return listening.map((_, index) => `${lesson.id}-listen-${index}`);
+  if (step === 'speak') return speaking.map((_, index) => `${lesson.id}-speak-${index}`);
+  if (step === 'write') return [
+    ...reading.map((_, index) => `${lesson.id}-read-${index}`),
+    ...writing.map(({ key }) => `${lesson.id}-write-text-${key}`),
+  ];
+  return [];
+}
+
+export function isActivityPassed(state, set) {
+  return correctActivityAnswers(set, state.results[set.id]).length === set.cards.length;
+}
+
+export function isLessonStepReady(state, lesson, step) {
+  if (step === 'translate') return translationSetsForLesson(lesson).every(set => isActivityPassed(state, set));
+  const { dictation, writing } = lessonCurriculum[lesson.id];
+  if (step === 'listen' && !isActivityPassed(state, dictation)) return false;
+  const required = state.previousPractice?.[`${lesson.id}-${step}`] ?? lessonCheckKeys(lesson, step);
+  if (step === 'write' && writing.some(({ key }) =>
+    required.includes(`${lesson.id}-write-text-${key}`) && !state.dayWriting[key]?.trim())) return false;
+  return required.every(key => state.lessonChecks[key] === true);
+}
+
+export function isLessonStepCompleted(state, lesson, step) {
+  return isLessonStepReady(state, lesson, step) &&
+    (step === 'translate' || state.completedLessonSteps[lesson.id]?.[step] === true);
+}
+
+export function isLessonCompleted(state, lesson) {
+  return lessonStageIds(lesson).every(step => isLessonStepCompleted(state, lesson, step));
+}
+
+export function canOpenLesson(state, lesson) {
+  for (const item of courseItems) {
+    if (item.lesson === lesson) return true;
+    if (item.lesson ? !isLessonCompleted(state, item.lesson)
+      : !isCheckpointPassed(state.results[item.checkpoint.id], item.checkpoint)) return false;
+  }
+  return false;
+}
+
+export function canOpenCheckpoint(state, checkpoint) {
+  return canOpenLesson(state, checkpoint.lessons[0]) && checkpoint.lessons.every(lesson => isLessonCompleted(state, lesson));
+}
+
+export function isCheckpointPassed(result, checkpoint) {
+  const total = checkpointSize(checkpoint);
+  return Boolean(result && !result.timedOut && result.answers?.length === total && result.correct >= checkpointPassScore);
+}
+
+export function isCheckpointCompleted(state, checkpoint) {
+  return isCheckpointPassed(state.results[checkpoint.id], checkpoint) && canOpenCheckpoint(state, checkpoint);
+}
+
+export function courseStageProgress(completion) {
+  const stages = courseStages.map(stage => {
+    const done = completion.slice(stage.first - 1, stage.last).filter(Boolean).length;
+    return { ...stage, done, complete: done === stage.size };
+  });
+  const current = stages.find(stage => !stage.complete) ?? stages.at(-1);
+  return stages.map(stage => ({ ...stage, current: stage === current }));
+}
+
+const courseActivities = courseLessons.flatMap(lesson => {
+  const lessonId = lesson.id;
+  const { dictation } = lessonCurriculum[lessonId];
+  const translationSets = translationSetsForLesson(lesson);
+  return [...translationSets.map(set => ({ ...set, lessonId, translationSets })), { ...dictation, lessonId }];
+});
+
+const courseActivityById = new Map(courseActivities.map(activity => [activity.id, activity]));
+const courseActivityIds = new Set([...courseActivities.map(({ id }) => id), 'day1-combine']);
+const reviewLessonsByCard = new Map(courseActivities.filter(({ mode }) => mode !== 'day-dictation')
+  .flatMap(({ cards, lessonId }) => cards.map(({ id }) => [id, lessonId])));
+for (const { id, sourceId } of archivedCheckpointGroups.flat()) {
+  const lessonId = reviewLessonsByCard.get(sourceId);
+  if (lessonId) reviewLessonsByCard.set(id, lessonId);
+}
+const dictationSources = new Map(courseActivities.filter(({ mode }) => mode === 'day-dictation').flatMap(({ cards }) =>
+  cards.map(({ id, sourceId }) => [id, sourceId])));
+
+export function isPracticedReviewCard(state, id) {
+  return reviewLessonsByCard.has(id) && state.practicedLessonCards?.[id] === true;
+}
+
+function rememberReviewCard(state, id) {
+  const cardId = dictationSources.get(id) ?? id;
+  if (reviewLessonsByCard.has(cardId)) (state.practicedLessonCards ??= {})[cardId] = true;
+}
+
+function restoreLessonPractice(state) {
+  for (const key of [...archivedCheckpointLabels.keys(), ...courseCheckpoints.map(checkpoint => checkpoint.id)]) {
+    for (const { id } of state.results[key]?.answers ?? []) rememberReviewCard(state, id);
+  }
+  const missed = new Set();
+  for (const activities of [state.sessions, state.results]) {
+    for (const [key, activity] of Object.entries(activities)) {
+      if (!courseActivityIds.has(key)) continue;
+      for (const { id, grade, hint } of [...(activity.credited ?? []), ...(activity.answers ?? [])]) {
+        rememberReviewCard(state, id);
+        if (hint || (grade && grade !== 'correct')) missed.add(dictationSources.get(id) ?? id);
+      }
+    }
+  }
+  return missed;
+}
+
+const [dayOneActions] = introCurriculum['2'].translationSets;
+const dayOneActionIds = dayOneActions.cards.map(card => card.id);
+
+function migrateDayOneReinforcement(state) {
+  const key = dayOneActions.id;
+  const oldKey = 'day1-combine';
+  const actions = state.sessions[key];
+  const combinations = state.sessions[oldKey];
+  delete state.sessions[oldKey];
+  if (actions?.fullTranslation || actions?.credited) return;
+  const result = state.results[key];
+  const existingIds = actions?.ids ?? result?.answers?.map(answer => answer.id) ?? [];
+  const matches = existingIds.length === dayOneActionIds.length &&
+    dayOneActionIds.every(id => existingIds.some(previous => currentCardId(previous) === id));
+  if (matches || !(actions || combinations || result)) return;
+
+  const active = actions ?? combinations;
+  const previous = actions ?? result;
+  const combined = actions ? null : combinations ?? state.results[oldKey];
+  const recorded = new Map([...(previous?.answers ?? []), ...(combined?.answers ?? [])]
+    .map(answer => [currentCardId(answer.id), answer]));
+  const firstPending = dayOneActionIds.findIndex(id => !recorded.has(id));
+  const answered = firstPending === -1 ? dayOneActionIds : dayOneActionIds.slice(0, firstPending);
+  const answers = answered.map(id => recorded.get(id));
+  const feedback = active?.feedback?.id === answered.at(-1) ? active?.feedback ?? null : null;
+  const info = { title: dayOneActions.title, mode: dayOneActions.mode, answers };
+  if (firstPending === -1 && !feedback) {
+    state.results[key] = {
+      ...info, correct: answers.filter(answer => answer.grade === 'correct' && !answer.hint).length,
+      date: combined?.date ?? result?.date ?? Date.now(),
+    };
+    delete state.sessions[key];
+  } else {
+    const nextId = dayOneActionIds[firstPending];
+    const keepDraft = Boolean(nextId && active?.ids[active.answers?.length ?? 0] === nextId);
+    state.sessions[key] = {
+      ...info, ids: [...dayOneActionIds], feedback,
+      draft: keepDraft ? active.draft ?? '' : '',
+      hint: keepDraft && Boolean(active.hint),
+      exposed: keepDraft && Boolean(active.exposed),
+      ...(active?.repeatReinforcement ? { repeatReinforcement: true } : {}),
+    };
+  }
+}
+
+function migrateDayOneDictation(state) {
+  const result = state.results[legacyDictationKey];
+  const session = state.sessions[legacyDictationKey];
+  if (!result && !session) return;
+
+  const recorded = new Map();
+  for (const attempt of [...(result?.answers ?? []), ...(session?.credited ?? []), ...(session?.answers ?? [])]) {
+    const previous = recorded.get(attempt.id);
+    if (!previous || previous.grade !== 'correct' || previous.hint) recorded.set(attempt.id, attempt);
+  }
+
+  const current = session?.feedback?.id ?? session?.ids[session.answers.length];
+  for (const { dictation } of Object.values(introCurriculum)) {
+    const { id, title, mode, cards } = dictation;
+    const answers = cards.flatMap(card => recorded.has(card.id) ? [recorded.get(card.id)] : []);
+    if (answers.length && !state.results[id]) {
+      const correct = correctActivityAnswers(dictation, { answers }).length;
+      state.results[id] = { title, mode, answers, correct, date: result?.date ?? Date.now() };
+    }
+
+    if (!current || state.sessions[id] || !cards.some(card => card.id === current)) continue;
+    const credited = correctActivityAnswers(dictation, state.results[id]);
+    const solved = new Set(credited.map(answer => answer.id));
+    const pending = cards.map(card => card.id).filter(cardId => !solved.has(cardId));
+    if (!pending.length) continue;
+    const resumeCurrent = pending.includes(current);
+    const feedback = resumeCurrent ? session.feedback ?? null : null;
+    state.sessions[id] = {
+      title, mode, credited, answers: feedback ? [feedback] : [], feedback,
+      ids: resumeCurrent ? [current, ...pending.filter(cardId => cardId !== current)] : pending,
+      draft: resumeCurrent ? session.draft ?? '' : '', hint: resumeCurrent && Boolean(session.hint), exposed: false,
+    };
+  }
+
+  delete state.results[legacyDictationKey];
+  delete state.sessions[legacyDictationKey];
+}
+
+// Keep the original requirements only for stages finished before lessons 3 and 4 grew.
+function preserveCompletedPractice(state) {
+  if (state.previousPractice) return;
+  state.previousPractice = {};
+  for (const lesson of courseLessons.filter(({ id }) => id === '3' || id === '4')) {
+    const id = lesson.id;
+    const originalChecks = {
+      listen: [`${id}-listen-0`, `${id}-listen-1`],
+      speak: [`${id}-speak-0`, `${id}-speak-1`, `${id}-speak-2`],
+      write: [`${id}-read-0`, `${id}-read-1`, `${id}-write-text-${lessonCurriculum[id].writing[0].key}`],
+    };
+    for (const [step, checks] of Object.entries(originalChecks)) {
+      if (!state.completedLessonSteps[id]?.[step]) continue;
+      const key = `${id}-${step}`;
+      state.previousPractice[key] = checks;
+      if (!isLessonStepReady(state, lesson, step)) delete state.previousPractice[key];
+    }
+  }
+}
+
+export function migrateStudyState(state) {
+  state.completedLessonSteps ??= {};
+  state.lessonChecks ??= {};
+  state.dayWriting ??= {};
+  state.practicedLessonCards ??= {};
+  migrateDayOneDictation(state);
+  preserveCompletedPractice(state);
+  const legacyReview = Object.keys(state.review).some(id => skillById.has(id));
+  migrateReview(state);
+  migrateFirstReviewDates(state);
+  delete state.sessions['day1-ticino'];
+  migrateDayOneReinforcement(state);
+  for (const [key, session] of Object.entries(state.sessions)) {
+    const activity = courseActivityById.get(key);
+    if (activity?.translationSets) extendTranslationSession(state, activity.translationSets, key, session);
+    const pendingFrom = session.answers?.length ?? 0;
+    const current = session.ids[pendingFrom];
+    const pending = session.ids.slice(pendingFrom).flatMap(id => {
+      const activeId = currentCardId(id);
+      if (key !== 'review') return activeId;
+      return state.review[id] && isPracticedReviewCard(state, id) ? [id] : [];
+    });
+    if (key === 'review' || activity) {
+      const latest = new Map();
+      for (const attempt of session.answers ?? []) {
+        const id = key === 'review' ? attempt.id : currentCardId(attempt.id);
+        latest.delete(id);
+        latest.set(id, attempt);
+      }
+      for (const [id, attempt] of latest) {
+        const eligible = key !== 'review' || (state.review[id] && isPracticedReviewCard(state, id));
+        if (eligible && !isUnaided(attempt) && !pending.includes(id)) pending.push(id);
+      }
+    }
+    session.ids = [...session.ids.slice(0, pendingFrom), ...pending];
+    const hideFeedback = key === 'review' && session.feedback &&
+      (!isPracticedReviewCard(state, session.feedback.id) || (legacyReview && !state.review[session.feedback.id]));
+    if (hideFeedback) session.feedback = null;
+    if (current !== pending[0] || hideFeedback) {
+      Object.assign(session, { draft: '', hint: false, exposed: false });
+    }
+    if (key === 'review' && !pending.length && !session.feedback) {
+      if (pendingFrom) {
+        state.results.review = {
+          title: session.title, mode: session.mode, answers: session.answers,
+          correct: session.answers.filter(answer => answer.grade === 'correct' && !answer.hint).length,
+          date: Date.now(),
+        };
+      }
+      delete state.sessions.review;
+    }
+  }
+  return state;
+}
+
+export function migrateReview(state) {
+  const missed = restoreLessonPractice(state);
+  const review = {};
+  for (const [id, entry] of Object.entries(state.review)) {
+    if (!entry || !Number.isFinite(entry.due)) continue;
+    const stage = Number.isInteger(entry.stage) ? Math.max(0, Math.min(entry.stage, reviewIntervals.length)) : 0;
+    const reasons = [id];
+    if (skillById.has(id)) {
+      const seen = Array.isArray(entry.seen) ? entry.seen : [];
+      const seenCards = new Set(seen.map(cardId => dictationSources.get(cardId) ?? cardId));
+      const fromHistory = [...missed].filter(cardId => skillByCard.get(cardId)?.id === id &&
+        (!seenCards.size || seenCards.has(cardId)));
+      // The first seen card opened the old rule entry. Stage zero follows a missed answer.
+      reasons.push(seen[0], ...(stage === 0 ? [entry.lastId] : []), ...fromHistory);
+    }
+    for (const reason of reasons) {
+      const cardId = dictationSources.get(reason) ?? reason;
+      if (!isPracticedReviewCard(state, cardId)) continue;
+      const existing = review[cardId];
+      review[cardId] = {
+        due: Math.min(existing?.due ?? Infinity, entry.due),
+        stage: Math.min(existing?.stage ?? reviewIntervals.length, stage),
+      };
+    }
+  }
+  state.review = review;
+  return state;
+}
+
+function migrateFirstReviewDates(state) {
+  if (state.reviewScheduleVersion === reviewScheduleVersion) return;
+  state.reviewScheduleVersion = reviewScheduleVersion;
+  const previous = state.results.review;
+  const lastCompletedAt = previous ? previous.date : -Infinity;
+  if (previous && !Number.isFinite(lastCompletedAt)) return;
+  const answered = new Set((state.sessions.review?.answers ?? [])
+    .filter(({ grade, hint }) => grade === 'correct' && !hint)
+    .map(({ id }) => id));
+  for (const [id, item] of Object.entries(state.review)) {
+    if (item.stage !== 1) continue;
+    const advancedAt = item.due - day * reviewIntervals[0];
+    if (advancedAt > lastCompletedAt && !answered.has(id)) {
+      state.review[id] = { stage: 0, due: advancedAt };
+    }
+  }
+}
+
+export function recordAttempt(state, attempt, now = Date.now(), { reviewing = false } = {}) {
+  const unaided = isUnaided(attempt);
+  state.attempts.total += 1;
+  state.attempts.correct += Number(unaided);
+  if (!reviewing) rememberReviewCard(state, attempt.id);
+  const cardId = dictationSources.get(attempt.id) ?? attempt.id;
+  if (!isPracticedReviewCard(state, cardId)) return;
+  const item = state.review[cardId];
+  if (!unaided) {
+    state.review[cardId] = { stage: 0, due: now };
+    return;
+  }
+  if (!reviewing || !item || item.due > now) return;
+  if (item.stage >= reviewIntervals.length) {
+    delete state.review[cardId];
+    return;
+  }
+  state.review[cardId] = { stage: item.stage + 1, due: now + day * reviewIntervals[item.stage] };
+}
+
+function calendarDay(timestamp) {
+  const date = new Date(timestamp);
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / day;
+}
+
+export function orderReviewCards(items, now) {
+  const today = calendarDay(now);
+  return items.map(item => ({
+    ...item,
+    daysUntil: Math.max(0, calendarDay(item.due) - today),
+    ready: item.due <= now,
+  }))
+    .sort((a, b) => a.daysUntil - b.daysUntil ||
+      Number(a.lessonId ?? Infinity) - Number(b.lessonId ?? Infinity) || a.due - b.due);
+}
+
+export function reviewCards(state, now = Date.now()) {
+  const items = Object.entries(state.review).flatMap(([id, review]) => {
+    if (!isPracticedReviewCard(state, id)) return [];
+    return [{ id, ...review, card: allCards.get(id), title: skillByCard.get(id)?.title ?? '', lessonId: reviewLessonsByCard.get(id) }];
+  });
+  return orderReviewCards(items, now);
+}

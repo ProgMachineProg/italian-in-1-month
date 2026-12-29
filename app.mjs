@@ -1,0 +1,1281 @@
+import { archivedCheckpointLabels, checkpointPhrasesPerLesson, courseCheckpoints, courseItems, courseLessons, lessonCurriculum, plannedCourseSize, speechTurns } from './course.mjs';
+import { allCards, revisedCityIds } from './practice.mjs';
+import {
+  addSessionAnswer, canOpenCheckpoint, canOpenLesson, checkpointPassScore, checkpointQuestionTimeLimitMs, checkpointSize, checkpointTimeLeft, correctActivityAnswers,
+  courseStageProgress, createState, drawCheckpoint, explainAnswer, extendTranslationSession, finishCheckpoint, gradeAnswer,
+  isActivityPassed, isCheckpointCompleted, isCheckpointPassed, isUnaided as correct, italianVoice,
+  isLessonCompleted, isLessonStepCompleted, isLessonStepReady, isPracticedReviewCard, legacyDictationKey, lessonCheckKeys,
+  lessonStageIds, migrateStudyState, recordAttempt, reviewCards, translationSetsForLesson,
+} from './study.mjs';
+
+const icons = {
+  book: '<path d="M4 19V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14H6a2 2 0 0 0 0 4h14M4 19a2 2 0 0 1 2-2h14M8 8h8m-8 4h5"/>',
+  repeat: '<path d="M20 7H7a4 4 0 0 0-4 4m13-8 4 4-4 4M4 17h13a4 4 0 0 0 4-4M8 13l-4 4 4 4"/>',
+  clipboard: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1m-6 7 2 2 4-4m-6 8h6"/>',
+  chart: '<path d="M4 3v17h17M9 16v-4m5 4V8m5 8V5"/>',
+  arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
+  back: '<path d="M20 12H5m6 6-6-6 6-6"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/>',
+  user: '<circle cx="12" cy="8" r="3"/><path d="M5 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2"/>',
+  zap: '<path d="m13 2-9 12h7l-1 8 10-12h-7z"/>',
+  heart: '<path d="M19.4 5.7a4.2 4.2 0 0 0-6 .1L12 7l-1.4-1.2a4.2 4.2 0 0 0-6 5.9l7.4 7.1 7.4-7.1a4.2 4.2 0 0 0 0-6Z"/>',
+  coffee: '<path d="M4 9h13v4a4.5 4.5 0 0 1-4.5 4.5h-4A4.5 4.5 0 0 1 4 13zm13 1h2a2 2 0 0 1 0 4h-2M3 21h17M8 6V3m4 3V3"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>',
+  link: '<path d="m10 14 4-4m-6 2-2 2a3.5 3.5 0 1 0 5 5l2-2m3-5 2-2a3.5 3.5 0 0 0-5-5l-2 2"/>',
+  sound: '<path d="M3 9v6h4l5 4V5L7 9zm13 0a4 4 0 0 1 0 6m2.5-8.5a7.5 7.5 0 0 1 0 11"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>',
+  bulb: '<path d="M9 18h6m-5 3h4m-5-6c0-2-3-2.7-3-6a6 6 0 1 1 12 0c0 3.3-3 4-3 6"/>',
+  speech: '<path d="M20 11a7.5 7.5 0 0 1-7.5 7.5H5l1.8-3A7.5 7.5 0 1 1 20 11Z"/><path d="M9 11h.01m3.5 0h.01m3.5 0h.01"/>',
+  flag: '<path d="M5 21V4m0 1c4-5 9 4 14 0v10c-5 4-10-5-14 0"/>',
+  spark: '<path d="M12 2.5 14 8l5.5 2-5.5 2-2 5.5-2-5.5-5.5-2L10 8zM19 14v6m-3-3h6"/>',
+  moon: '<path d="M20.5 15.1A8.7 8.7 0 0 1 8.9 3.5 8.8 8.8 0 1 0 20.5 15.1Z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
+};
+
+// Keep the original keys for progress, backups and theme after the rename.
+const storageKey = location.protocol === 'file:'
+  ? `parla.en.progress.v1:${location.pathname.replace(/\/Monte-Bre\.html$/i, '/Parla.html')}`
+  : 'parla.en.progress.v1';
+const backupKey = `${storageKey}.backup`;
+const themeKey = 'parla.en.theme.v1';
+const root = document.documentElement;
+const themeColor = document.querySelector('meta[name="theme-color"]');
+const main = document.querySelector('#main');
+const sidebar = document.querySelector('#sidebar');
+const topbar = document.querySelector('#topbar');
+const announcement = document.querySelector('#announcement');
+let saved = load();
+let storageAvailable = true;
+const checkpointsById = new Map(courseCheckpoints.map(checkpoint => [checkpoint.id, checkpoint]));
+const courseNumbers = new Map(courseItems.map(({ lesson, checkpoint, number }) => [(lesson ?? checkpoint).id, number]));
+const legacyTranslationActivities = new Set(['day1-ticino', 'day1-combine']);
+const audioShortcut = 'F2';
+const audioControl = 'button[data-action="speak"]';
+let checkpointSession = null;
+let checkpointTimer;
+const routes = [
+  { id: 'course', text: 'Lessons', icon: 'book' },
+  { id: 'review', text: 'Review', icon: 'repeat' },
+  { id: 'progress', text: 'Progress', icon: 'chart' },
+];
+const translationsByLesson = new Map(courseLessons.map(lesson => [lesson.id, translationSetsForLesson(lesson)]));
+const activitiesByKey = new Map(courseLessons.flatMap(lesson => {
+  const queue = translationsByLesson.get(lesson.id);
+  const { dictation } = lessonCurriculum[lesson.id];
+  return [
+    ...queue.map(set => [set.id, { lesson, set, queue, step: 'translate' }]),
+    [dictation.id, { lesson, set: dictation, step: 'listen' }],
+  ];
+}));
+
+function icon(name, size = 20) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+}
+
+function themeLabel(dark) {
+  return `${icon(dark ? 'moon' : 'sun', 17)}<span>Dark mode</span>`;
+}
+
+function applyTheme(theme) {
+  const dark = theme !== 'light';
+  root.dataset.theme = dark ? 'dark' : 'light';
+  themeColor.setAttribute('content', dark ? '#181818' : '#f8f7f2');
+  const toggle = topbar.querySelector('.theme-toggle');
+  if (toggle) {
+    toggle.setAttribute('aria-pressed', String(dark));
+    toggle.innerHTML = themeLabel(dark);
+  }
+}
+
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+function readProgress(key) {
+  try {
+    const data = JSON.parse(localStorage.getItem(key));
+    if (data?.sessions && data.results && data.review && data.attempts) return migrateStudyState(data);
+  } catch { /* A fresh state also works when storage is disabled. */ }
+  return null;
+}
+
+function load() {
+  return readProgress(storageKey) ?? createState();
+}
+
+function persist() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(saved));
+  } catch {
+    storageAvailable = false;
+    announcement.textContent = 'Your browser blocked local progress storage.';
+  }
+}
+
+function replaceProgress(next, message) {
+  const current = readProgress(storageKey) ?? saved;
+  try {
+    localStorage.setItem(backupKey, JSON.stringify(current));
+    localStorage.setItem(storageKey, JSON.stringify(next));
+  } catch {
+    announcement.textContent = 'Your browser couldn’t back up and update your progress.';
+    return;
+  }
+  saved = next;
+  announcement.textContent = message;
+  navigate('course');
+}
+
+function currentRoute() {
+  let [page, id, step] = location.hash.slice(1).split('/');
+  const checkpoint = checkpointsById.get(id);
+  const oldDictation = (page === 'session' || page === 'results') && id === legacyDictationKey;
+  let lesson;
+  if (page === 'lesson') lesson = topic(id);
+  if (page === 'session' || page === 'results') {
+    lesson = oldDictation || legacyTranslationActivities.has(id) ? courseLessons[1] : activitiesByKey.get(id)?.lesson;
+  }
+  const expiredTest = page === 'session' && (id === 'test' || archivedCheckpointLabels.has(id) ||
+    (checkpoint && (checkpointSession?.key !== id || !canOpenCheckpoint(saved, checkpoint))));
+  let target;
+  if (page === 'day') {
+    if (id === '1' && step === 'finish') target = checkpointHref();
+    else if (id === '1' && step === 'ticino' && !isLessonLocked(courseLessons[1])) target = 'lesson/2/learn';
+    else if (id === '1' && ['study', 'translate', 'listen', 'speak', 'write'].includes(step)) {
+      target = `lesson/1/${step === 'study' ? 'translate' : step}`;
+    } else target = 'course';
+  } else if (lesson && isLessonLocked(lesson)) target = 'course';
+  else if (checkpoint && !canOpenCheckpoint(saved, checkpoint)) target = 'course';
+  else if (oldDictation) target = lessonResumeHref(lesson);
+  else if (lesson && page === 'lesson' && !step) target = lessonResumeHref(lesson);
+  else if (page === 'test' || expiredTest || (page === 'checkpoint' && !id)) target = checkpointHref(checkpoint);
+  if (target) {
+    history.replaceState(history.state, '', `#${target}`);
+    [page, id, step] = target.split('/');
+  }
+  return { page: !page || page === 'main' ? 'course' : page, id, step };
+}
+
+function navigate(path) {
+  if (location.hash === `#${path}`) render();
+  else location.hash = path;
+}
+
+function topic(id) { return courseLessons.find(lesson => lesson.id === id) ?? courseItems[Number(id) - 1]?.lesson; }
+function lessonKey(lesson) { return `lesson-${lesson.id}`; }
+function lessonHref(lesson) { return `lesson/${courseNumbers.get(lesson.id)}`; }
+function checkpointHref(checkpoint = courseCheckpoints[0]) { return checkpoint ? `checkpoint/${checkpoint.id}` : 'course'; }
+function checkpointTitle(checkpoint) { return checkpoint.title ?? `Checkpoint ${checkpoint.number}`; }
+function lessonLabel(id) { return `Lesson ${courseNumbers.get(id)}`; }
+function courseCompletion() {
+  return courseItems.map(({ lesson, checkpoint }) => lesson ? lessonCompleted(lesson) : isCheckpointCompleted(saved, checkpoint));
+}
+function dueCards() { return reviewCards(saved); }
+function isLessonLocked(lesson) { return !canOpenLesson(saved, lesson); }
+function keyArea(key) { return key === 'review' ? 'review' : 'course'; }
+function activityHref({ lesson, step }) { return `${lessonHref(lesson)}/${step}`; }
+function sessionFor(key) { return checkpointsById.has(key) ? (checkpointSession?.key === key ? checkpointSession : null) : saved.sessions[key]; }
+
+function routeArea({ page, id }) {
+  if (page === 'session' || page === 'results') return keyArea(id);
+  return routes.some(route => route.id === page) ? page : 'course';
+}
+
+function renderChrome(route) {
+  const area = routeArea(route);
+  const count = dueCards().filter(item => item.ready).length;
+  const completion = courseCompletion();
+  const done = completion.filter(Boolean).length;
+  const stages = courseStageProgress(completion);
+  const lessonId = route.page === 'lesson' ? topic(route.id)?.id : activitiesByKey.get(route.id)?.lesson.id;
+  const number = courseNumbers.get(lessonId ?? route.id);
+  const stage = stages.find(item => number >= item.first && number <= item.last) ?? stages.find(item => item.current);
+  sidebar.innerHTML = `
+    <a class="brand" href="#course" aria-label="Monte Brè — Italian course">
+      <span class="brand-icon">${icon('speech', 24)}</span><span class="wordmark">Monte Brè<span>.</span></span>
+    </a>
+    <nav class="nav" aria-label="Navigation">${routes.map(item => `
+      <a class="nav-link${area === item.id ? ' active' : ''}" href="#${item.id}"${area === item.id ? ' aria-current="page"' : ''}>
+        ${icon(item.icon, 19)}<span>${item.text}</span>${item.id === 'review' && count ? `<span class="nav-count">${count}</span>` : ''}
+      </a>`).join('')}</nav>
+    <a class="sidebar-progress" href="#progress">
+      <span class="sidebar-progress-heading">Course progress <span>${done} / ${plannedCourseSize}</span></span>
+      <span class="mini-progress" aria-hidden="true">${stages.map(progressTrack).join('')}</span>
+      <span class="sidebar-progress-note">${done === plannedCourseSize ? 'Course complete' : `Available lessons · ${completion.length}`}</span>
+    </a>`;
+  const label = routes.find(item => item.id === area).text;
+  const sub = route.page === 'lesson' ? topic(route.id)?.title : route.page === 'session' ? 'Exercises'
+    : route.page === 'results' ? 'Results' : route.page === 'checkpoint' ? 'Checkpoint' : null;
+  const dark = root.dataset.theme === 'dark';
+  topbar.innerHTML = `<div class="breadcrumb"><span class="breadcrumb-root">Italian</span>${icon('chevron', 13)}
+    <span>${label}</span>${sub ? `${icon('chevron', 13)}<span>${esc(sub)}</span>` : ''}</div>
+    <div class="topbar-actions"><span class="language"><span class="italian-flag" aria-hidden="true"></span>Italian <span class="level">${esc(stage.level)}</span></span>
+      <button class="theme-toggle" type="button" aria-pressed="${dark}">${themeLabel(dark)}</button></div>`;
+}
+
+function sectionHeader(title, text) {
+  return `<div class="page-heading"><h1>${title}</h1>${text ? `<p>${text}</p>` : ''}</div>`;
+}
+
+function primaryLink(href, text) {
+  return `<a class="button primary" href="#${href}">${text}${icon('arrow', 18)}</a>`;
+}
+
+function formatTestTime(seconds) {
+  const part = value => String(value).padStart(2, '0');
+  return `${part(Math.floor(seconds / 60))}:${part(seconds % 60)}`;
+}
+
+function checkpointTimerText(ms) {
+  const time = formatTestTime(Math.ceil(Math.abs(ms) / 1000));
+  if (ms > 0) return `Time left ${time}`;
+  return `Time’s up · ${ms < 0 ? '−' : ''}${time}`;
+}
+
+function checkpointResultStatus(result, checkpoint) {
+  if (result.timedOut) return 'Not passed · time ran out';
+  const score = `${result.correct} of ${result.total ?? result.answers.length}`;
+  return isCheckpointPassed(result, checkpoint) ? score : `Not passed · ${score}`;
+}
+
+function renderCheckpoint(checkpoint) {
+  const result = saved.results[checkpoint.id];
+  const unfinished = checkpoint.lessons.find(lesson => !lessonCompleted(lesson));
+  const lastLesson = checkpoint.lessons.at(-1);
+  const followingLesson = courseLessons[courseLessons.indexOf(lastLesson) + 1];
+  const phraseCount = checkpointSize(checkpoint);
+  const sampling = `You’ll get ${checkpointPhrasesPerLesson} random phrases from each lesson in mixed order.`;
+  const archivedLinks = checkpoint.number === 1 ? [...archivedCheckpointLabels].filter(([id]) => saved.results[id])
+    .map(([id, label]) => `<a class="button text-button" href="#results/${id}">Previous result · ${label}</a>`).join('') : '';
+  return `<div class="focused-page">${back('course', 'Back to lessons')}
+    ${sectionHeader(checkpointTitle(checkpoint), lessonLabel(checkpoint.id))}
+    <section class="panel day-panel">
+      <p class="day-instruction">To pass, get at least ${checkpointPassScore} of ${phraseCount} answers right. You have ${checkpointQuestionTimeLimitMs / 1000} seconds per phrase. You can finish typing after time runs out, but you won’t earn a point.</p>
+      <p class="day-instruction">${sampling} Leaving resets the attempt.</p>
+      <div class="page-actions">
+        ${unfinished ? primaryLink(lessonHref(unfinished), `Continue lesson ${courseNumbers.get(unfinished.id)}`)
+          : `<button class="button primary" type="button" data-action="start-checkpoint" data-key="${checkpoint.id}">${result ? 'Try again' : 'Start checkpoint'}${icon('arrow', 18)}</button>`}
+        ${result ? `<a class="button secondary" href="#results/${checkpoint.id}">Last result · ${checkpointResultStatus(result, checkpoint)}</a>` : ''}
+        ${followingLesson && !isLessonLocked(followingLesson) ? `<a class="button secondary" href="#${lessonHref(followingLesson)}">Go to lesson ${courseNumbers.get(followingLesson.id)}</a>` : ''}
+        ${archivedLinks}
+      </div>
+    </section></div>`;
+}
+
+function renderLessonCard(lesson) {
+  const locked = isLessonLocked(lesson);
+  const done = lessonCompleted(lesson);
+  const status = locked ? '' : lessonStatus(lesson, done);
+  const content = `
+      <span class="topic-icon ${lesson.color}">${icon(lesson.icon, 22)}</span>
+      <span class="lesson-copy"><span class="lesson-meta">${lessonLabel(lesson.id)}${status ? ` <span class="lesson-status">· ${status}</span>` : ''}</span>
+      <strong>${lesson.title}</strong><span class="lesson-subtitle">${lesson.subtitle}</span></span>
+      <span class="card-arrow">${icon(locked ? 'lock' : done ? 'check' : 'chevron', 17)}</span>`;
+  return locked ? `<div class="lesson-card is-locked" role="group" aria-disabled="true">${content}</div>`
+    : `<a class="lesson-card ${done ? 'is-complete' : 'next-card'}" href="#${lessonHref(lesson)}">${content}</a>`;
+}
+
+function renderCheckpointCard(checkpoint) {
+  const unlocked = canOpenCheckpoint(saved, checkpoint);
+  const result = saved.results[checkpoint.id];
+  const done = isCheckpointCompleted(saved, checkpoint);
+  const phraseCount = checkpointSize(checkpoint);
+  const subtitle = `${phraseCount} phrases · ${checkpointQuestionTimeLimitMs / 1000} seconds per phrase`;
+  const checkpointCard = `<span class="topic-icon blue">${icon('flag', 22)}</span>
+    <span class="lesson-copy"><span class="lesson-meta">${lessonLabel(checkpoint.id)}${done ? ' <span class="lesson-status">· Passed</span>' : ''}</span>
+      <strong>${checkpointTitle(checkpoint)}</strong><span class="lesson-subtitle">${subtitle}${unlocked && result ? ` · ${checkpointResultStatus(result, checkpoint)}` : ''}</span></span>
+    <span class="card-arrow">${icon(!unlocked ? 'lock' : done ? 'check' : 'chevron', 19)}</span>`;
+  return unlocked ? `<a class="lesson-card ${done ? 'is-complete' : 'next-card'}" href="#${checkpointHref(checkpoint)}">${checkpointCard}</a>`
+    : `<div class="lesson-card is-locked" role="group" aria-disabled="true">${checkpointCard}</div>`;
+}
+
+function progressTrack({ done, size }) {
+  return `<span class="stage-track" aria-hidden="true" style="flex-grow:${size}"><span style="width:${100 * done / size}%"></span></span>`;
+}
+
+function renderCourseStage(stage) {
+  const items = courseItems.slice(stage.first - 1, stage.last);
+  const cards = items.map(({ lesson, checkpoint }) => lesson ? renderLessonCard(lesson) : renderCheckpointCard(checkpoint));
+  return `<details class="course-stage${stage.complete ? ' is-complete' : ''}${stage.current ? ' is-current' : ''}"${stage.current ? ' open' : ''}>
+    <summary>
+      <span class="stage-copy">
+        <span class="stage-meta">Stage ${stage.number} · ${stage.level} · Lessons ${stage.first}–${stage.last}</span>
+        <strong>${esc(stage.title)}</strong>
+      </span>
+      <span class="stage-score">${stage.complete ? completedMark() : ''}${stage.done} / ${stage.size}${progressTrack(stage)}</span>
+      ${icon('chevron', 18)}
+    </summary>
+    ${cards.length ? `<div class="lesson-grid">${cards.join('')}</div>` : `<p class="stage-preview">${esc(stage.goal)}</p>`}
+    ${items.length < stage.size ? `<p class="stage-note">${items.length ? 'More lessons are planned for this stage.' : 'Lessons for this stage are coming later.'}</p>` : ''}
+  </details>`;
+}
+
+function renderCourse() {
+  const stages = courseStageProgress(courseCompletion());
+  return `${sectionHeader('Lessons', 'Italian for beginners')}
+    <section class="course-stages" aria-label="Course stages">
+      ${stages.map(renderCourseStage).join('')}
+    </section>`;
+}
+
+function back(href, label) {
+  return `<a class="back-link" href="#${href}">${icon('back', 17)}${label}</a>`;
+}
+
+function audioButton(text, label = 'Play phrase', speaker = '') {
+  return `<button class="audio-button" type="button" data-action="speak" data-text="${esc(text)}" data-speaker="${esc(speaker)}" aria-label="${esc(label)}" aria-keyshortcuts="${audioShortcut}" title="${esc(label)} (${audioShortcut})">${icon('sound', 20)}</button>`;
+}
+
+function audioShortcutHint() {
+  return `<p class="muted audio-shortcut-hint"><kbd>Tab</kbd> select audio · <kbd>${audioShortcut}</kbd> play</p>`;
+}
+
+function completedMark() {
+  return `<span class="task-check" role="img" aria-label="Completed">${icon('check', 15)}</span>`;
+}
+
+function updateTaskIndicators(panel) {
+  for (const indicator of panel.querySelectorAll('.task-progress')) {
+    const task = indicator.closest('.day-activity, .day-exercise, .day-lesson-prompts li');
+    const checks = task.querySelectorAll('input[data-lesson-check]');
+    const done = [...checks].filter(check => check.checked && !check.disabled).length;
+    const count = checks.length > 1 ? `${done} of ${checks.length}` : '';
+    indicator.innerHTML = count + (done && done === checks.length ? completedMark() : '');
+  }
+}
+
+function renderDayPractice(set) {
+  const active = saved.sessions[set.id];
+  const result = saved.results[set.id];
+  const score = active ? sessionScore(active) : activityScore(set);
+  const passed = activityPassed(set);
+  const label = active && passed ? 'Retry · ' : '';
+  return `<div class="day-practice-row">
+    <div><strong>${set.title}</strong>${passed ? completedMark() : ''}<p class="muted">${active || result ? `${label}${score} of ${set.cards.length} correct` : `${set.cards.length} phrases from translation practice`}</p></div>
+    ${active ? `<a class="button secondary" href="#session/${set.id}" aria-label="Continue · ${set.title}">Continue${icon('arrow', 18)}</a>`
+      : `<button class="button secondary" type="button" data-action="start" data-key="${set.id}">${result ? passed ? 'Repeat' : 'Fix mistakes' : 'Start'}${icon('arrow', 18)}
+        <span class="sr-only"> · ${set.title}</span></button>`}
+  </div>`;
+}
+
+function dayActivity(title, content) {
+  return `<details class="day-activity">
+    <summary><strong>${esc(title)}</strong><span class="task-progress muted"></span>${icon('chevron', 15)}</summary>
+    <div class="day-activity-body">${content}</div>
+  </details>`;
+}
+
+function confirmation(lesson, step, key, label = 'I checked my answer and got it right', disabled = false) {
+  const id = `${lesson.id}-${step}-${key}`;
+  return `<label class="lesson-confirm"><input type="checkbox" data-lesson-check="${id}"${saved.lessonChecks[id] ? ' checked' : ''}${disabled ? ' disabled' : ''}> <span>${label}</span></label>`;
+}
+
+function dayTexts(lesson, step, items, offset = 0) {
+  const listening = step === 'listen';
+  return items.map(({ title, text, questions, answer, speaker }, index) => `<section class="day-exercise">
+    <div class="day-model">${listening ? audioButton(text, `Play “${title}”`, speaker) : `<h3>${esc(title)}</h3><span class="task-progress"></span>`}</div>
+    ${listening ? '' : `<p class="day-reading" lang="it">${esc(text)}</p>`}
+    <p>${esc(questions)}</p>
+    <details class="day-details"><summary>${listening ? 'Transcript and answers' : 'Check answers'}</summary>
+      ${listening ? `<p lang="it">${esc(text)}</p>` : ''}<p>${esc(answer)}</p>
+      ${confirmation(lesson, step, offset + index)}</details>
+  </section>`).join('');
+}
+
+function dayWritingExercises(lesson, items) {
+  return items.map(({ prompt, example, key }) => `<section class="day-exercise">
+      <div class="task-heading"><label for="day-writing-${key}">${esc(prompt)}</label><span class="task-progress"></span></div>
+      <textarea id="day-writing-${key}" data-day-writing="${key}" lang="it" rows="3" maxlength="1200" spellcheck="false">${esc(saved.dayWriting[key])}</textarea>
+      <details class="day-details"><summary>Sample text</summary><p lang="it">${esc(example)}</p>
+        ${confirmation(lesson, 'write', `text-${key}`, 'I checked my writing and fixed any mistakes', !saved.dayWriting[key]?.trim())}</details>
+    </section>`).join('');
+}
+
+function activityScore(set) {
+  return correctActivityAnswers(set, saved.results[set.id]).length;
+}
+
+function activityPassed(set) {
+  return isActivityPassed(saved, set);
+}
+
+function pendingTranslation(lesson) {
+  const sets = translationsByLesson.get(lesson.id);
+  return sets.find(set => saved.sessions[set.id]) ?? sets.find(set => !activityPassed(set));
+}
+
+function translationCount(queue) {
+  return queue.reduce((count, set) => count + set.cards.length, 0);
+}
+
+function translationScore(queue) {
+  return queue.reduce((count, set) => count + activityScore(set), 0);
+}
+
+function sessionScore(session) {
+  return [...(session.credited ?? []), ...session.answers].filter(correct).length;
+}
+
+function lessonReference({ title, entries }) {
+  return `<details class="day-activity lesson-reference">
+    <summary><strong>${esc(title)}</strong><span class="muted">With audio</span>${icon('chevron', 15)}</summary>
+    <div class="reference-grid" role="group" aria-label="${esc(title)}">
+      ${entries.map(([label, word]) => `<button type="button" data-action="speak" data-text="${esc(word)}"
+        aria-label="Play ${esc(label)} · ${esc(word)}" aria-keyshortcuts="${audioShortcut}">
+        <strong>${esc(label)}</strong><span lang="it">${esc(word)}</span>${icon('sound', 15)}
+      </button>`).join('')}
+    </div>
+  </details>`;
+}
+
+function conjugationTable(verbs) {
+  const people = ['io', 'tu', 'lui / lei', 'noi', 'voi', 'loro'];
+  return `<details class="day-activity lesson-reference">
+    <summary><strong>Present tense conjugations</strong><span class="muted">With audio</span>${icon('chevron', 15)}</summary>
+    <div class="day-activity-body verb-table">
+      <table aria-label="Verb conjugations">
+        <thead><tr><th scope="col">Person</th>${verbs.map(([infinitive, meaning]) =>
+          `<th scope="col"><span lang="it">${esc(infinitive)}</span><small>${esc(meaning)}</small></th>`).join('')}</tr></thead>
+        <tbody>${people.map((person, index) => `<tr><th scope="row" lang="it">${person}</th>
+          ${verbs.map(([, , forms]) => {
+            const phrase = `${index === 2 ? 'lei' : person} ${forms[index]}`;
+            return `<td><button type="button" data-action="speak" data-text="${esc(phrase)}"
+              aria-label="Play ${esc(phrase)}" aria-keyshortcuts="${audioShortcut}">
+              <span lang="it">${esc(forms[index])}</span>${icon('sound', 15)}</button></td>`;
+          }).join('')}</tr>`).join('')}</tbody>
+      </table>
+    </div>
+  </details>`;
+}
+
+function renderLessonModels(lesson) {
+  return `<p class="day-instruction">${lesson.explain}</p>
+    ${audioShortcutHint()}
+    ${lesson.examples.map(([italian, english, note]) => `<div class="example-row">${audioButton(italian, `Play · ${english}`)}
+      <div><strong lang="it">${esc(italian)}</strong><p>${esc(english)}</p></div>
+      ${note ? `<span class="example-note muted">${esc(note)}</span>` : ''}</div>`).join('')}
+    ${lesson.reference ? lessonReference(lesson.reference) : ''}
+    ${lesson.conjugations ? conjugationTable(lesson.conjugations) : ''}`;
+}
+
+function renderLessonTranslation(lesson) {
+  const queue = translationsByLesson.get(lesson.id);
+  const pending = pendingTranslation(lesson);
+  const total = translationCount(queue);
+  const base = queue[0].cards.length;
+  const current = pending && saved.sessions[pending.id];
+  const progress = current ? sessionScore(current) : translationScore(queue);
+  const passed = queue.every(activityPassed);
+  const attempt = current && passed ? 'Retry · ' : '';
+  const label = !pending ? 'Repeat translation' : current ? 'Continue'
+    : saved.results[pending.id] ? 'Fix mistakes' : progress ? 'Continue' : 'Start translation';
+  return `<p class="day-instruction">First translate ${base} lesson phrases, then ${total - base} more for practice.</p>
+    <div class="day-translation-list"><div class="day-practice-row">
+      <div><strong>Translation practice</strong>${passed ? completedMark() : ''}<p class="muted">${attempt}${progress} of ${total} correct</p></div>
+      <button class="button primary" type="button" data-action="start-lesson-translation" data-key="${lesson.id}">
+        ${label}${icon('arrow', 18)}
+      </button>
+    </div></div>`;
+}
+
+function renderLessonListening(lesson, { listening, dictation }) {
+  const queue = translationsByLesson.get(lesson.id);
+  return `<p class="muted">Translation complete · ${translationScore(queue)} of ${translationCount(queue)} correct</p>
+    <p class="day-instruction">Listen, answer aloud, then check your answer and mark it if correct.</p>
+    ${audioShortcutHint()}
+    ${listening.map((item, index) => dayActivity(item.title, dayTexts(lesson, 'listen', [item], index))).join('')}
+    <div class="day-section-divider">${renderDayPractice(dictation)}</div>`;
+}
+
+function renderLessonSpeaking(lesson, { speaking }) {
+  return `<p class="day-instruction">Answer aloud, check the example and try again without looking.</p>
+    <p class="muted audio-shortcut-hint"><kbd>Enter</kbd> show example · <kbd>${audioShortcut}</kbd> play answer</p>
+    <ol class="day-prompts day-lesson-prompts">${speaking.map((item, index) => `<li><div class="task-heading"><p>${esc(item.prompt)}</p><span class="task-progress"></span></div>
+      <details class="day-details"><summary>Check the example</summary>
+        ${item.cue ? `<div class="day-model">${audioButton(item.cue, 'Play the other speaker’s line', item.cueSpeaker)}
+          <div><span class="muted">Other speaker</span><p lang="it">${esc(item.cue)}</p></div></div>` : ''}
+        <div class="day-model spoken-answer">${audioButton(item.example, 'Play sample answer', item.speaker)}
+          <div>${item.cue ? '<span class="muted">Your answer</span>' : ''}<p lang="it">${esc(item.example)}</p></div></div>
+        ${confirmation(lesson, 'speak', index, 'I can say it correctly without the example')}</details></li>`).join('')}</ol>
+    <p class="day-practice-note">For extra practice, record yourself speaking for one minute. Listen back and correct one phrase.</p>`;
+}
+
+function renderLessonWriting(lesson, { reading, writing }) {
+  return `<p class="day-instruction">Read each text, answer the question and check your answer. Then write your own text.</p>
+    ${dayActivity('Reading comprehension', dayTexts(lesson, 'read', reading))}
+    ${dayActivity('Writing tasks', dayWritingExercises(lesson, writing))}`;
+}
+
+const lessonSteps = [
+  { id: 'learn', title: 'Explanation and examples', view: renderLessonModels },
+  { id: 'translate', title: 'Translation', view: renderLessonTranslation },
+  { id: 'listen', title: 'Listening', view: renderLessonListening },
+  { id: 'speak', title: 'Speaking', view: renderLessonSpeaking },
+  { id: 'write', title: 'Reading and writing', view: renderLessonWriting },
+];
+
+function stepsForLesson(lesson) {
+  const ids = lessonStageIds(lesson);
+  return lessonSteps.filter(({ id }) => ids.includes(id));
+}
+
+function lessonStepReady(lesson, step) {
+  return isLessonStepReady(saved, lesson, step);
+}
+
+function lessonStepCompleted(lesson, step) {
+  return isLessonStepCompleted(saved, lesson, step);
+}
+
+function reachableLessonStep(lesson, requested) {
+  const steps = stepsForLesson(lesson);
+  const index = Math.max(0, steps.findIndex(({ id }) => id === requested));
+  return steps.slice(0, index).find(({ id }) => !lessonStepCompleted(lesson, id)) ?? steps[index];
+}
+
+function lessonResumeHref(lesson) {
+  const steps = stepsForLesson(lesson);
+  const step = steps.find(({ id }) => !lessonStepCompleted(lesson, id)) ?? steps[0];
+  const activity = step.id === 'translate' ? pendingTranslation(lesson)
+    : step.id === 'listen' ? lessonCurriculum[lesson.id].dictation : null;
+  if (activity && saved.sessions[activity.id]) return `session/${activity.id}`;
+  return `${lessonHref(lesson)}/${step.id}`;
+}
+
+function lessonCompleted(lesson) {
+  return isLessonCompleted(saved, lesson);
+}
+
+function lessonStatus(lesson, done = lessonCompleted(lesson)) {
+  const key = lessonKey(lesson);
+  if (done) return 'Lesson complete';
+  if (lessonStepCompleted(lesson, 'translate')) return 'Translation complete';
+  if (saved.results[key]) return 'Core phrases complete';
+  if (saved.sessions[key] || saved.completedLessonSteps[lesson.id]) return 'In progress';
+  return '';
+}
+
+function renderLessonStages(lesson, current) {
+  let locked = false;
+  return `<ol>${stepsForLesson(lesson).map(({ id, title }, index) => {
+    const done = !locked && lessonStepCompleted(lesson, id);
+    const attrs = `class="nav-link${id === current ? ' active' : ''}${done ? ' is-complete' : ''}"`;
+    const label = `<span class="day-step-number" aria-hidden="true">${index + 1}</span><span>${title}</span>
+      ${done ? `${icon('check', 14)}<span class="sr-only">, step completed</span>` : ''}`;
+    const tab = locked ? `<span ${attrs} aria-disabled="true">${label}<span class="sr-only">, step locked</span></span>`
+      : `<a ${attrs} href="#${lessonHref(lesson)}/${id}"${id === current ? ' aria-current="step"' : ''}>${label}</a>`;
+    locked ||= !done;
+    return `<li>${tab}</li>`;
+  }).join('')}</ol>`;
+}
+
+function renderLessonNext(lesson, step) {
+  const steps = stepsForLesson(lesson);
+  const next = steps[steps.findIndex(({ id }) => id === step) + 1];
+  const [destination, nextLabel] = next ? [`${lessonHref(lesson)}/${next.id}`, `Next · ${next.title}`]
+    : ['course', 'Back to lessons'];
+  const ready = lessonStepReady(lesson, step);
+  const checks = lessonCheckKeys(lesson, step);
+  const checked = checks.filter(key => saved.lessonChecks[key]).length;
+  const { dictation } = lessonCurriculum[lesson.id];
+  const count = saved.previousPractice[`${lesson.id}-${step}`] && ready && checked < checks.length
+    ? 'Step already complete. New exercises are optional.'
+    : checks.length ? `Checked ${checked} of ${checks.length}` : '';
+  const message = step === 'translate' && !ready ? 'Get every phrase right without a hint.'
+    : step === 'listen' && checked === checks.length && !activityPassed(dictation) ? `${count} · dictation still to do` : count;
+  return `${message ? `<span class="muted" role="status">${message}</span>` : ''}
+    <button class="button primary" type="button" data-action="finish-step" data-key="${lesson.id}" data-step="${step}" data-next="${destination}"${ready ? '' : ' disabled'}>${nextLabel}${icon('arrow', 18)}</button>`;
+}
+
+function renderIntegratedLesson(lesson, step, exercise = '') {
+  const curriculum = lessonCurriculum[lesson.id];
+  const current = reachableLessonStep(lesson, step);
+  return `<div class="lesson-page">${back('course', 'Back to lessons')}
+    ${sectionHeader(lesson.title, `${lessonLabel(lesson.id)} · ${lesson.subtitle}`)}
+    <div class="panel lesson-module">
+      <nav class="lesson-stages" aria-label="Lesson steps">${renderLessonStages(lesson, current.id)}</nav>
+      <section class="panel day-panel" aria-labelledby="day-step-title" data-lesson-panel="${lesson.id}" data-step="${current.id}">
+        <h2 id="day-step-title" tabindex="-1">${current.title}</h2>
+        ${step && current.id !== step && stepsForLesson(lesson).some(item => item.id === step) ? '<p class="day-instruction">Finish the current step first.</p>' : ''}
+        ${exercise || current.view(lesson, curriculum)}
+        ${exercise ? '' : `<div class="day-next">${renderLessonNext(lesson, current.id)}</div>`}
+      </section>
+    </div>
+  </div>`;
+}
+
+function cancelSessionControl(key) {
+  return `<button class="button secondary" type="button" data-action="ask-cancel-lesson" data-key="${key}">Cancel attempt</button>
+    <dialog class="panel lesson-dialog" id="cancel-lesson" aria-labelledby="cancel-lesson-title" aria-describedby="cancel-lesson-info">
+      <h2 id="cancel-lesson-title">Cancel this attempt?</h2>
+      <p id="cancel-lesson-info">Next time you’ll start from the first phrase. Checked answers still count towards your stats and review queue.</p>
+      <form method="dialog" class="page-actions">
+        <button class="button primary" autofocus>Keep going</button>
+        <button class="button secondary" type="button" data-action="cancel-lesson" data-key="${key}">Cancel attempt</button>
+      </form>
+    </dialog>`;
+}
+
+function renderReviewQueue(items) {
+  const dates = Map.groupBy(items, item => item.daysUntil);
+  const relativeDate = new Intl.RelativeTimeFormat('en-GB', { numeric: 'auto' });
+  const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return `<section class="panel list-panel"><h2>Review queue</h2>
+    ${[...dates].map(([offset, scheduled]) => {
+      const label = relativeDate.format(offset, 'day');
+      const byLesson = Map.groupBy(scheduled, item => item.lessonId);
+      return `<section class="review-date">
+        <h3>${label[0].toUpperCase() + label.slice(1)}</h3>
+        ${[...byLesson].map(([lessonId, cards]) => `<div class="review-lesson">
+          ${courseNumbers.has(lessonId) ? `<h4>${lessonLabel(lessonId)}</h4>` : ''}
+          ${cards.map(item => `<div class="list-row">
+            <div class="review-phrase"><span>${esc(item.card.en)}</span><small class="muted">${esc(item.title)}</small></div>
+            ${offset === 0 && !item.ready ? `<span class="muted">Due at ${time.format(item.due)}</span>` : ''}
+          </div>`).join('')}
+        </div>`).join('')}
+      </section>`;
+    }).join('')}
+  </section>`;
+}
+
+function renderReview() {
+  const items = dueCards();
+  const ready = items.filter(item => item.ready).length;
+  const laterToday = items.some(item => item.daysUntil === 0 && !item.ready);
+  const start = saved.sessions.review ? primaryLink('session/review', 'Continue review')
+    : items.length ? `<button class="button primary" data-action="start" data-key="review">${ready ? 'Start review' : 'Review now'}${icon('arrow', 18)}</button>`
+      : primaryLink('course', 'Back to lessons');
+  return `${sectionHeader('Review', 'Familiar phrases from your lessons.')}
+    <section class="panel feature-panel"><span class="topic-icon sage">${icon('repeat', 23)}</span>
+      <h2>${ready ? `Ready to review · ${ready}` : laterToday ? 'Next review later today'
+        : items.length ? 'All done for today' : 'Nothing to review yet'}</h2>
+      <p>${ready ? 'Practise the phrases you missed in your lessons.' : items.length ? 'You can wait for the next review or practise now.' : 'Phrases you missed or needed a hint for will appear here.'}</p>${start}
+    </section>
+    ${items.length ? renderReviewQueue(items) : ''}`;
+}
+
+function renderProgress() {
+  const done = courseCompletion().filter(Boolean).length;
+  const accuracy = saved.attempts.total ? `${Math.round(saved.attempts.correct / saved.attempts.total * 100)}%` : '—';
+  const hasProgress = saved.attempts.total > 0
+    || [saved.sessions, saved.results, saved.review, saved.completedLessonSteps, saved.lessonChecks, saved.dayWriting].some(items => Object.keys(items).length);
+  const hasBackup = Boolean(readProgress(backupKey));
+  return `${sectionHeader('Your progress')}
+    <div class="stats-grid">
+      <div class="panel stat">${icon('book', 21)}<strong>${done} <small>of ${plannedCourseSize}</small></strong><span>Lessons completed</span></div>
+      <div class="panel stat">${icon('check', 21)}<strong>${accuracy}</strong><span>Correct without hints</span></div>
+      <div class="panel stat">${icon('repeat', 21)}<strong>${dueCards().length}</strong><span>Phrases in review</span></div>
+    </div>
+    <section class="panel list-panel"><h2>Available lessons · ${courseItems.length}</h2>${courseItems.map(({ lesson, checkpoint }) => {
+      if (checkpoint) {
+        const title = `${lessonLabel(checkpoint.id)} · ${checkpointTitle(checkpoint)}`;
+        if (!canOpenCheckpoint(saved, checkpoint)) return `<div class="list-row is-locked" role="group" aria-disabled="true">
+          <span>${title}</span><span class="muted">${icon('lock', 15)}</span></div>`;
+        const result = saved.results[checkpoint.id];
+        const status = result ? `${isCheckpointCompleted(saved, checkpoint) ? 'Passed · ' : ''}${checkpointResultStatus(result, checkpoint)}` : 'Not started';
+        return `<a class="list-row" href="#${checkpointHref(checkpoint)}"><span>${title}</span><span class="muted">${status}${icon('chevron', 15)}</span></a>`;
+      }
+      const title = `${lessonLabel(lesson.id)} · ${lesson.title}`;
+      if (isLessonLocked(lesson)) return `<div class="list-row is-locked" role="group" aria-disabled="true">
+        <span>${title}</span><span class="muted">${icon('lock', 15)}</span></div>`;
+      const queue = translationsByLesson.get(lesson.id);
+      const active = queue.map(set => saved.sessions[set.id]).find(Boolean);
+      const status = lessonStatus(lesson) || 'Not started';
+      const solved = active && !queue.every(activityPassed) ? sessionScore(active) : translationScore(queue);
+      const score = active || solved ? ` · ${solved} of ${translationCount(queue)}` : '';
+      return `<a class="list-row" href="#${lessonHref(lesson)}"><span>${title}</span><span class="muted">${status}${score}${icon('chevron', 15)}</span></a>`;
+    }).join('')}</section>
+    ${hasProgress || hasBackup ? `<div class="page-actions">
+      ${hasProgress ? '<button class="button secondary" type="button" data-action="reset-progress">Start over</button>' : ''}
+      ${hasBackup ? '<button class="button text-button" type="button" data-action="restore-progress">Restore previous progress</button>' : ''}
+      ${hasProgress ? '<span class="muted">A backup of your current progress will be saved before the reset.</span>' : ''}
+    </div>` : ''}`;
+}
+
+function startCheckpoint(key) {
+  const checkpoint = checkpointsById.get(key);
+  if (!checkpoint || !canOpenCheckpoint(saved, checkpoint)) return navigate(checkpointHref(checkpoint));
+  const previous = saved.lastCheckpointIdsByKey ??= {};
+  const ids = drawCheckpoint(checkpoint, previous[key]).map(card => card.id);
+  previous[key] = ids;
+  const startedAt = Date.now();
+  checkpointSession = {
+    key, mode: 'test', title: checkpointTitle(checkpoint), ids, answers: [], draft: '', hint: false,
+    startedAt, questionStartedAt: startedAt,
+  };
+  persist();
+  navigate(`session/${key}`);
+}
+
+function createSession(key, { repeatReinforcement = false } = {}) {
+  const activity = activitiesByKey.get(key);
+  if (!activity && keyArea(key) === 'course') return navigate('course');
+  if (activity && isLessonLocked(activity.lesson)) return navigate('course');
+  if (activity && reachableLessonStep(activity.lesson, activity.step).id !== activity.step) return navigate(activityHref(activity));
+  if (saved.sessions[key]) return navigate(`session/${key}`);
+  const mode = activity?.set.mode ?? (activity ? 'lesson' : key);
+  let cards = activity?.set.cards ?? [];
+  const repair = activity && !repeatReinforcement && saved.results[key] && !activityPassed(activity.set);
+  const credited = repair ? correctActivityAnswers(activity.set, saved.results[key]) : [];
+  if (repair) {
+    const solved = new Set(credited.map(answer => answer.id));
+    cards = cards.filter(card => !solved.has(card.id));
+  }
+  if (mode === 'review') {
+    const items = dueCards();
+    const ready = items.filter(item => item.ready);
+    cards = (ready.length ? ready : items).map(item => item.card);
+  }
+  if (!cards.length) return;
+  const session = {
+    mode, title: (mode === 'lesson' ? activity.lesson.title : activity?.set.title) ?? 'Review',
+    ids: cards.map(card => card.id), answers: [], draft: '', hint: false, exposed: false, feedback: null,
+    ...(repair ? { credited } : {}),
+    ...(repeatReinforcement ? { repeatReinforcement } : {}),
+  };
+  if (activity?.queue) extendTranslationSession(saved, activity.queue, key, session);
+  saved.sessions[key] = session;
+  persist();
+  navigate(`session/${key}`);
+}
+
+function highlight(parts) {
+  return parts.map(part => part.changed ? `<mark>${esc(part.text)}</mark>` : esc(part.text)).join('');
+}
+
+function renderAnswer(card, attempt) {
+  const explanation = explainAnswer(attempt.text, card, attempt.grade);
+  const alternatives = card.answers.filter(answer => answer !== explanation.expected);
+  return `<div class="answer-line"><strong lang="it">${highlight(explanation.expectedParts)}</strong>${audioButton(explanation.expected)}</div>
+    ${attempt.text && attempt.grade !== 'correct' ? `<p class="your-answer">Your answer <span lang="it">${highlight(explanation.answerParts)}</span></p>` : ''}
+    ${explanation.message ? `<p class="answer-diagnosis">${esc(explanation.message)}</p>` : card.note ? `<p class="answer-note">${esc(card.note)}</p>` : ''}
+    ${alternatives.length ? `<details class="answer-variants"><summary>Other accepted answers</summary><ul lang="it">${alternatives.map(answer => `<li>${esc(answer)}</li>`).join('')}</ul></details>` : ''}`;
+}
+
+function renderSession(key, session) {
+  const feedback = session.feedback;
+  const current = session.answers.length - Number(Boolean(feedback));
+  const id = revisedCityIds.get(session.ids[current]) ?? session.ids[current];
+  const card = allCards.get(id);
+  const testing = session.mode === 'test';
+  const checkpoint = checkpointsById.get(key);
+  const dictation = session.mode === 'day-dictation';
+  const activity = activitiesByKey.get(key);
+  if (!card && !feedback) return activity ? renderIntegratedLesson(activity.lesson, activity.step)
+    : checkpoint ? renderCheckpoint(checkpoint) : renderReview();
+  const queuedRetry = !testing && feedback && !correct(feedback);
+  const finishedSoon = current + 1 === session.ids.length;
+  const total = activity ? translationCount(activity.queue ?? [activity.set]) : session.ids.length;
+  const solved = activity ? sessionScore(session) : session.answers.length;
+  const nextLabel = queuedRetry && session.ids[current + 1] === id ? 'Try this phrase again'
+    : !finishedSoon ? 'Next phrase' : activity?.queue ? 'Go to listening' : 'View results';
+  const returnHref = activity ? activityHref(activity) : key;
+  const response = (() => {
+    if (feedback && !testing) {
+      const status = { correct: feedback.hint ? 'Correct with a hint' : 'Correct', accent: 'Check the accent', incorrect: 'Compare with the example', skipped: 'See the example' }[feedback.grade];
+      const passed = correct(feedback);
+      return `<div class="answer-feedback ${passed ? 'good' : 'try-again'}" role="status">
+        <span class="feedback-status">${icon(passed ? 'check' : 'bulb', 18)} ${status}</span>
+        ${card ? renderAnswer(card, feedback) : ''}
+        ${queuedRetry ? '<p>This phrase will come back at the end of this round.</p>' : ''}
+        <div class="translation-actions"><button class="button primary" data-action="next" data-key="${key}">${nextLabel}${icon('arrow', 18)}</button></div>
+      </div>`;
+    }
+    if (session.exposed && !activity) {
+      return `<div class="answer-feedback oral"><div class="answer-line"><strong lang="it">${esc(card.answers[0])}</strong>${audioButton(card.answers[0])}</div>
+        ${card.note ? `<p>${esc(card.note)}</p>` : ''}<div class="translation-actions">
+        <button class="button primary" data-action="oral-correct" data-key="${key}">${icon('check', 18)}I got it right</button>
+        <button class="button secondary" data-action="oral-retry" data-key="${key}">Review again</button></div></div>`;
+    }
+    return `<form class="translation-form" id="translation" data-key="${key}">
+      <label for="answer">${dictation ? 'What did you hear?' : 'Your translation'}</label>
+      <input id="answer" name="answer" lang="it" type="text" autocomplete="off" spellcheck="false" maxlength="260" placeholder="${/\d/.test(card.en) || (dictation && activity?.lesson.reference) ? 'Write numbers in Italian words…' : 'Type in Italian…'}" value="${esc(session.draft)}" required aria-describedby="${dictation ? 'dictation-help ' : ''}answer-help">
+      <div class="input-tools"><div class="accents" aria-label="Italian letters and apostrophe">${['à', 'è', 'é', 'ì', 'ò', 'ù', '’'].map(letter => `<button type="button" data-action="accent" data-letter="${letter}" aria-label="Insert ${letter}">${letter}</button>`).join('')}</div>
+        <span id="answer-help" class="muted enter-hint"><kbd>Enter</kbd> ${testing ? 'next' : 'check'}</span></div>
+      ${session.hint ? `<p class="inline-hint" role="status">${icon('bulb', 18)} ${esc(card.hint)}</p>` : ''}
+      <div class="translation-actions">
+        <button class="button primary" type="submit">${testing ? (finishedSoon ? 'View results' : 'Next') : 'Check'}${icon('arrow', 18)}</button>
+        ${testing ? `<button type="button" class="button text-button" data-action="skip" data-key="${key}">Skip</button>`
+          : dictation ? `<button type="button" class="button secondary" data-action="skip" data-key="${key}">Show text</button>`
+            : `${card.hint && !session.hint ? `<button type="button" class="button secondary" data-action="hint" data-key="${key}">${icon('bulb', 17)}Hint</button>` : ''}
+             ${activity ? '' : `<button type="button" class="button text-button" data-action="oral" data-key="${key}">Check spoken answer</button>`}`}
+      </div></form>`;
+  })();
+  const navigation = activity
+    ? `<div class="lesson-session-actions">${back(returnHref, 'Back to lesson')}${cancelSessionControl(key)}</div>`
+    : testing ? back(checkpointHref(checkpoint), 'Exit checkpoint') : back(returnHref, `Back to ${session.title}`);
+  const title = activity
+    ? `<h3>${activity.queue ? 'Translation practice' : esc(activity.set.title)}</h3>`
+    : `<h1>${esc(session.title)}</h1>`;
+  const exercise = `${navigation}
+    <div class="session-heading">${title}<span>
+      ${testing ? `<span class="test-timer" role="timer" data-test-timer>${checkpointTimerText(checkpointTimeLeft(session, Date.now()))}</span>` : ''}
+      ${activity ? `${solved} of ${total} correct` : `Phrase ${current + 1} of ${total}`}</span></div>
+    <progress class="session-progress" value="${solved}" max="${total}" aria-label="Exercises completed"></progress>
+    <section class="panel translation-card" aria-label="Exercise">
+      ${card && !dictation ? `<div class="translation-direction">English ${icon('arrow', 15)} Italian</div>` : ''}
+      <h2>${card ? esc(card.en) : 'Answer saved'}</h2>
+      ${dictation && card && !feedback ? `<div class="page-actions">${audioButton(card.answers[0], 'Play dictation')}
+        <span id="dictation-help" class="muted"><kbd>${audioShortcut}</kbd> play</span></div>` : ''}
+      ${response}</section>`;
+  return activity ? renderIntegratedLesson(activity.lesson, activity.step, exercise)
+    : `<div class="focused-page session-page">${exercise}</div>`;
+}
+
+function finish(key, now = Date.now()) {
+  const session = sessionFor(key);
+  if (!session) return;
+  if (checkpointsById.has(key)) {
+    if (!finishCheckpoint(saved, session, now)) return;
+    checkpointSession = null;
+    clearInterval(checkpointTimer);
+    persist();
+    return navigate(`results/${key}`);
+  }
+  const activity = activitiesByKey.get(key);
+  const answers = [...(session.credited ?? []), ...session.answers];
+  const sets = activity ? activity.queue ?? [activity.set] : [];
+  for (const set of sets) {
+    const solved = correctActivityAnswers(set, { answers });
+    saved.results[set.id] = { title: set.title, correct: solved.length, answers: solved, mode: set.mode ?? 'lesson', date: now };
+  }
+  if (!activity) {
+    saved.results[key] = {
+      title: session.title, correct: answers.filter(correct).length, answers, mode: session.mode, date: now,
+    };
+  }
+  delete saved.sessions[key];
+  persist();
+  if (sets.some(set => !activityPassed(set))) return navigate(activityHref(activity));
+  if (activity?.queue) return navigate(`${lessonHref(activity.lesson)}/listen`);
+  navigate(`results/${key}`);
+}
+
+function register(key, grade, text = '') {
+  const session = sessionFor(key);
+  if (!session || session.feedback || session.answers.length >= session.ids.length) return;
+  const now = Date.now();
+  const id = session.ids[session.answers.length];
+  const attempt = { id, grade, text, hint: session.hint };
+  addSessionAnswer(session, attempt, now);
+  if (session.mode === 'test') {
+    session.draft = '';
+    if (session.answers.length === session.ids.length) return finish(key, now);
+  } else {
+    const reviewing = session.mode === 'review';
+    recordAttempt(saved, attempt, undefined, { reviewing });
+    session.feedback = attempt;
+    session.exposed = false;
+    persist();
+  }
+  render();
+  exerciseControl()?.focus();
+}
+
+function renderResults(key, result) {
+  const testing = result.mode === 'test';
+  const missed = result.answers.filter(attempt => !correct(attempt));
+  const entries = key === 'review' ? [...new Map(missed.map(attempt => [attempt.id, attempt])).values()]
+    : testing ? result.answers : missed;
+  const details = entries.filter(attempt =>
+    allCards.has(attempt.id) && (key !== 'review' || isPracticedReviewCard(saved, attempt.id)));
+  const activity = activitiesByKey.get(key);
+  const queuedMisses = testing ? missed.some(({ id }) => saved.review[id]) : activity && missed.length;
+  const checkpoint = checkpointsById.get(key);
+  const resultLabel = checkpoint ? lessonLabel(checkpoint.id) : archivedCheckpointLabels.get(key);
+  const dictation = result.mode === 'day-dictation';
+  const title = dictation ? 'Dictation complete' : activity ? 'Round complete' : testing ? 'Checkpoint results' : 'Review complete';
+  const after = activity ? activityHref(activity) : testing ? checkpointHref(checkpoint) : keyArea(key);
+  const passed = checkpoint ? isCheckpointPassed(result, checkpoint) : testing && !result.timedOut;
+  let nextLink = passed ? primaryLink('course', 'Back to lessons')
+    : primaryLink(after, testing ? 'Back to checkpoint' : 'Go to review');
+  if (activity) {
+    nextLink = dictation ? primaryLink(after, activityPassed(activity.set) ? 'Go to listening' : 'Fix mistakes')
+      : pendingTranslation(activity.lesson) ? primaryLink(after, 'Continue translation')
+        : primaryLink(`${lessonHref(activity.lesson)}/listen`, 'Go to listening');
+  }
+  const content = `<section class="${activity ? 'lesson-result' : 'panel result-panel'}">
+      ${activity ? `<h3>${title}</h3>` : `<span class="topic-icon sage">${icon('flag', 23)}</span>`}
+      ${result.timedOut ? '<p class="result-missed">Time’s up. Checkpoint not passed.</p>' : ''}
+      ${checkpoint && !result.timedOut ? passed
+        ? '<p class="result-correct">Checkpoint passed</p>'
+        : `<p class="result-missed">Checkpoint not passed. You need at least ${checkpointPassScore} correct answers.</p>` : ''}
+      <strong class="result-score">${result.correct}<small> / ${result.total ?? result.answers.length}</small></strong><p>${checkpoint ? 'Correct and on time' : 'Correct without hints'}</p>
+      ${Number.isFinite(result.durationMs) ? `<p>Time · ${formatTestTime(Math.floor(result.durationMs / 1000))}</p>` : ''}
+      ${queuedMisses ? '<p class="muted">Missed phrases have been added to your review queue.</p>' : ''}
+      <div class="page-actions">${nextLink}
+        ${queuedMisses ? '<a class="button secondary" href="#review">Go to review</a>' : ''}</div>
+    </section>
+    ${details.length ? `<section class="panel list-panel result-list"><h2>${testing ? 'Answers' : key === 'review' ? 'Mistakes this round' : 'What to review'}</h2>${details.map(attempt => {
+      const card = allCards.get(attempt.id);
+      const status = attempt.late && attempt.grade === 'correct' ? 'Correct translation, but too late · 0 points'
+        : attempt.late ? 'Time’s up · 0 points'
+          : correct(attempt) ? 'Correct' : attempt.hint ? 'With a hint' : attempt.grade === 'skipped' ? 'Skipped' : activity ? 'Review again' : 'Incorrect';
+      return `<div class="result-row"><div><span class="${correct(attempt) ? 'result-correct' : 'result-missed'}">${status}</span>${dictation ? '' : `<h3>${esc(card.en)}</h3>`}
+      ${renderAnswer(card, attempt)}</div></div>`;
+    }).join('')}</section>` : ''}`;
+  return activity ? renderIntegratedLesson(activity.lesson, activity.step, content)
+    : `<div class="focused-page">${back(after, 'Back')}${sectionHeader(title, testing ? resultLabel : esc(result.title))}${content}</div>`;
+}
+
+function render() {
+  stopSpeech();
+  const route = currentRoute();
+  clearInterval(checkpointTimer);
+  if (route.page !== 'session' || route.id !== checkpointSession?.key) checkpointSession = null;
+  renderChrome(route);
+  const activity = activitiesByKey.get(route.id);
+  const checkpoint = checkpointsById.get(route.id);
+  const available = activity || checkpoint || archivedCheckpointLabels.has(route.id) || ['review', 'test'].includes(route.id);
+  let view;
+  if (activity && (route.page === 'session' || route.page === 'results') &&
+    reachableLessonStep(activity.lesson, activity.step).id !== activity.step) {
+    view = renderIntegratedLesson(activity.lesson, activity.step);
+  }
+  if ((route.page === 'session' || route.page === 'results') && legacyTranslationActivities.has(route.id)) {
+    view = renderIntegratedLesson(courseLessons[1], 'translate');
+  }
+  if (route.page === 'checkpoint' && checkpoint) view = renderCheckpoint(checkpoint);
+  if (route.page === 'lesson' && topic(route.id)) view = renderIntegratedLesson(topic(route.id), route.step);
+  if (route.page === 'review') view = renderReview();
+  if (route.page === 'progress') view = renderProgress();
+  const session = route.page === 'session' && sessionFor(route.id);
+  if (!view && available && session) view = renderSession(route.id, session);
+  if (!view && available && route.page === 'results' && saved.results[route.id]) view = renderResults(route.id, saved.results[route.id]);
+  if (!view && (route.page === 'session' || route.page === 'results') && available && !activity) {
+    view = route.id === 'review' ? renderReview() : renderCheckpoint(checkpoint ?? courseCheckpoints[0]);
+  }
+  if (!view && (route.page === 'session' || route.page === 'results') && activity) {
+    view = renderIntegratedLesson(activity.lesson, activity.step);
+  }
+  main.innerHTML = (view ?? renderCourse()) + (!storageAvailable ? '<p class="storage-warning">Your progress will only last until you close this page. The browser blocked storage.</p>' : '');
+  updateTaskIndicators(main);
+  updateVoiceTitles();
+  const timer = main.querySelector('[data-test-timer]');
+  if (timer && checkpointSession) {
+    const session = checkpointSession;
+    const updateTimer = () => {
+      if (location.hash !== `#session/${session.key}` || checkpointSession !== session) return;
+      const timeLeft = checkpointTimeLeft(session, Date.now());
+      timer.classList.toggle('is-late', timeLeft <= 0);
+      timer.textContent = checkpointTimerText(timeLeft);
+    };
+    checkpointTimer = setInterval(updateTimer, 250);
+    updateTimer();
+  }
+}
+
+let playback;
+
+function updateVoiceTitles() {
+  const voices = window.speechSynthesis?.getVoices() ?? [];
+  for (const button of main.querySelectorAll(audioControl)) {
+    const turns = speechTurns(button.dataset.text, button.dataset.speaker);
+    const names = turns.map(turn => italianVoice(voices, turn.speaker)?.name).filter(Boolean);
+    const label = button.getAttribute('aria-label');
+    button.title = `${label} (${audioShortcut})` + (names.length ? ' · ' + names.join(' → ') : '');
+  }
+}
+
+function stopSpeech() {
+  if (!playback) return;
+  const { button, synth, onVoices, timer, utterance } = playback;
+  playback = null;
+  clearTimeout(timer);
+  synth.removeEventListener('voiceschanged', onVoices);
+  button.classList.remove('speaking');
+  if (utterance) synth.cancel();
+}
+
+function audioWarning(button, warning) {
+  announcement.textContent = warning;
+  const message = document.createElement('p');
+  message.className = 'audio-warning';
+  message.textContent = warning;
+  button.parentElement.insertAdjacentElement('afterend', message);
+  button.classList.add('audio-unavailable');
+}
+
+function speak(text, button) {
+  stopSpeech();
+  main.querySelector('.audio-warning')?.remove();
+  main.querySelector('.audio-unavailable')?.classList.remove('audio-unavailable');
+  const synth = window.speechSynthesis;
+  if (!synth || !window.SpeechSynthesisUtterance) {
+    audioWarning(button, 'This browser doesn’t support speech playback.');
+    return;
+  }
+
+  const request = { button, synth, onVoices: playWhenReady };
+  const turns = speechTurns(text, button.dataset.speaker);
+  playback = request;
+  button.classList.add('speaking');
+
+  function playWhenReady() {
+    if (playback !== request || request.utterance) return;
+    const voices = synth.getVoices();
+    if (!italianVoice(voices)) return;
+    clearTimeout(request.timer);
+    synth.removeEventListener('voiceschanged', playWhenReady);
+    playTurn(voices, 0);
+  }
+
+  function playTurn(voices, index) {
+    const turn = turns[index];
+    const voice = italianVoice(voices, turn.speaker);
+    const utterance = new SpeechSynthesisUtterance(turn.text);
+    request.utterance = utterance;
+    utterance.lang = voice.lang;
+    utterance.voice = voice;
+    utterance.rate = 0.88;
+    utterance.onend = utterance.onerror = event => {
+      if (playback !== request || request.utterance !== utterance) return;
+      if (!event.error && index + 1 < turns.length) return playTurn(voices, index + 1);
+      playback = null;
+      button.classList.remove('speaking');
+      if (event.error && !['interrupted', 'canceled'].includes(event.error)) {
+        audioWarning(button, 'Couldn’t play the phrase. Try again.');
+      }
+    };
+    synth.speak(utterance);
+  }
+
+  // Chromium may populate the voice list only after the first playback request.
+  synth.addEventListener('voiceschanged', playWhenReady);
+  request.timer = setTimeout(() => {
+    if (playback !== request) return;
+    stopSpeech();
+    audioWarning(button, 'No Italian voice is available. Check your browser or system speech settings.');
+  }, 2000);
+  playWhenReady();
+}
+
+function shortcutAudio(focus) {
+  const selected = focus?.closest(audioControl);
+  if (selected) return selected;
+  const speakingTask = focus?.closest('.day-lesson-prompts li');
+  if (speakingTask) return speakingTask.querySelector(`details[open] .spoken-answer ${audioControl}`);
+  const group = focus?.closest('.example-row, .day-activity, .translation-card, .result-row');
+  if (group) {
+    const button = group.querySelector(audioControl);
+    return button?.closest('details.day-details:not([open])') ? null : button;
+  }
+  return main.querySelector(`.translation-card ${audioControl}, .example-row ${audioControl}`);
+}
+
+document.addEventListener('keydown', event => {
+  if (event.key !== audioShortcut || event.defaultPrevented || event.isComposing ||
+    event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || main.querySelector('dialog[open]')) return;
+
+  const button = shortcutAudio(document.activeElement);
+  if (!button) return;
+  event.preventDefault();
+  if (event.repeat) return;
+
+  const listeningTask = button.closest('details.day-activity');
+  if (listeningTask) listeningTask.open = true;
+  speak(button.dataset.text, button);
+});
+
+main.addEventListener('toggle', event => {
+  if (playback && !event.target.open && event.target.contains(playback.button)) stopSpeech();
+}, true);
+
+function exerciseControl() {
+  return main.querySelector('.translation-card :is(#answer, [data-action="next"], [data-action="oral-correct"])');
+}
+
+function refreshLessonProgress() {
+  renderChrome(currentRoute());
+  const panel = main.querySelector('[data-lesson-panel]');
+  updateTaskIndicators(panel);
+  const footer = panel.querySelector('.day-next');
+  const lesson = topic(panel.dataset.lessonPanel);
+  const { step } = panel.dataset;
+  main.querySelector('.lesson-stages').innerHTML = renderLessonStages(lesson, step);
+  footer.innerHTML = renderLessonNext(lesson, step);
+}
+
+main.addEventListener('change', event => {
+  const field = event.target;
+  if (!field.matches('input[data-lesson-check]')) return;
+  const key = field.dataset.lessonCheck;
+  if (field.checked) saved.lessonChecks[key] = true;
+  else delete saved.lessonChecks[key];
+  persist();
+  refreshLessonProgress();
+});
+
+main.addEventListener('input', event => {
+  const field = event.target;
+  if (field.matches('textarea[data-day-writing]')) {
+    const { dayWriting } = field.dataset;
+    if (field.value) saved.dayWriting[dayWriting] = field.value;
+    else delete saved.dayWriting[dayWriting];
+    const check = field.closest('.day-exercise').querySelector('input[data-lesson-check]');
+    check.disabled = !field.value.trim();
+    if (check.checked) {
+      check.checked = false;
+      delete saved.lessonChecks[check.dataset.lessonCheck];
+      refreshLessonProgress();
+    }
+    persist();
+    return;
+  }
+  if (field.id !== 'answer') return;
+  const { key } = field.form.dataset;
+  const session = sessionFor(key);
+  if (session) {
+    session.draft = field.value;
+    if (session.mode !== 'test') persist();
+  }
+});
+
+main.addEventListener('submit', event => {
+  if (event.target.id !== 'translation') return;
+  event.preventDefault();
+  const { key } = event.target.dataset;
+  const session = sessionFor(key);
+  if (!session) return;
+  const field = event.target.elements.answer;
+  const card = allCards.get(session.ids[session.answers.length]);
+  const grade = gradeAnswer(field.value, card.answers, card.cityWords);
+  if (grade === 'empty') {
+    field.setCustomValidity(session.mode === 'day-dictation' ? 'Type what you heard.' : 'Enter your translation.');
+    field.reportValidity();
+    field.addEventListener('input', () => field.setCustomValidity(''), { once: true });
+    return;
+  }
+  register(key, grade, field.value.trim());
+});
+
+function insertAccent(letter) {
+  const field = main.querySelector('#answer');
+  if (!field) return;
+  const { selectionStart: start, selectionEnd: end, value } = field;
+  if (value.length - (end - start) + letter.length <= field.maxLength) {
+    field.setRangeText(letter, start, end, 'end');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  field.focus();
+}
+
+main.addEventListener('click', event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  const { action, key, text, letter } = button.dataset;
+  if (action === 'speak') return speak(text, button);
+  if (action === 'start') return createSession(key);
+  if (action === 'start-checkpoint') return startCheckpoint(key);
+  if (action === 'start-lesson-translation') {
+    const lesson = topic(key);
+    const pending = pendingTranslation(lesson);
+    return createSession((pending ?? translationsByLesson.get(key)[0]).id, { repeatReinforcement: !pending });
+  }
+  if (action === 'finish-step') {
+    const { step, next } = button.dataset;
+    const lesson = topic(key);
+    if (isLessonLocked(lesson) || reachableLessonStep(lesson, step).id !== step || !lessonStepReady(lesson, step)) return;
+    if (step !== 'translate' && !lessonStepCompleted(lesson, step)) {
+      (saved.completedLessonSteps[key] ??= {})[step] = true;
+      persist();
+    }
+    return navigate(next);
+  }
+  if (action === 'accent') return insertAccent(letter);
+  if (action === 'reset-progress') return replaceProgress(createState(), 'Progress reset. You can start the first lesson.');
+  if (action === 'restore-progress') {
+    const backup = readProgress(backupKey);
+    if (backup) replaceProgress(backup, 'Previous progress restored.');
+    return;
+  }
+  const session = sessionFor(key);
+  if (!session) return;
+  const activity = activitiesByKey.get(key);
+  if (action === 'ask-cancel-lesson' && activity) {
+    main.querySelector('#cancel-lesson').showModal();
+    return;
+  }
+  if (action === 'cancel-lesson' && activity) {
+    delete saved.sessions[key];
+    persist();
+    announcement.textContent = 'Attempt cancelled. You can start again from the first phrase.';
+    navigate(activityHref(activity));
+    main.querySelector('[data-action="start"]')?.focus();
+    return;
+  }
+  if (action === 'hint') session.hint = true;
+  if (action === 'oral' && !activity) session.exposed = true;
+  if (action === 'oral-correct' && !activity) return register(key, 'correct');
+  if (action === 'oral-retry' || action === 'skip') return register(key, 'skipped');
+  if (action === 'next' && session.feedback) {
+    if (session.answers.length === session.ids.length) return finish(key);
+    Object.assign(session, { draft: '', hint: false, exposed: false, feedback: null });
+  }
+  persist();
+  render();
+  exerciseControl()?.focus();
+});
+
+topbar.addEventListener('click', event => {
+  if (!event.target.closest('.theme-toggle')) return;
+  const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  applyTheme(theme);
+  try {
+    localStorage.setItem(themeKey, theme);
+  } catch { /* The choice still applies to the open tab. */ }
+});
+
+document.querySelector('.skip-link').addEventListener('click', event => {
+  event.preventDefault();
+  main.focus();
+});
+
+function focusNextCard() {
+  const card = main.querySelector('a.lesson-card.next-card');
+  if (!card) return false;
+  card.closest('.course-stage').open = true;
+  card.focus({ preventScroll: true });
+  card.scrollIntoView({ block: 'center', inline: 'nearest' });
+  return true;
+}
+
+// Selecting the current section again does not trigger hashchange.
+sidebar.addEventListener('click', event => {
+  if (location.hash !== '#course' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  if (event.target.closest('a[href="#course"]') && focusNextCard()) event.preventDefault();
+});
+
+window.addEventListener('hashchange', () => {
+  render();
+  if (focusNextCard()) return;
+  window.scrollTo(0, 0);
+  const control = exerciseControl();
+  if (control) control.focus();
+  else (main.querySelector('#day-step-title') ?? main).focus({ preventScroll: true });
+});
+window.addEventListener('pagehide', () => {
+  stopSpeech();
+  checkpointSession = null;
+  clearInterval(checkpointTimer);
+});
+window.addEventListener('pageshow', event => {
+  if (event.persisted) render();
+  if (main.querySelector('.course-stages')) requestAnimationFrame(focusNextCard);
+});
+window.addEventListener('storage', event => {
+  if (event.key === themeKey || event.key === null) applyTheme(event.newValue);
+  if (event.key === storageKey) {
+    saved = load();
+    render();
+  }
+});
+
+// Start loading the browser's voices before the first playback request.
+window.speechSynthesis?.addEventListener('voiceschanged', updateVoiceTitles);
+window.speechSynthesis?.getVoices();
+applyTheme(root.dataset.theme);
+render();
+exerciseControl()?.focus();

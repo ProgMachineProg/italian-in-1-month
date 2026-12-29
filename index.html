@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#181818">
+    <title>Monte Brè · Italian for beginners · English edition</title>
+    <link rel="license" href="./LICENSE">
+    <script>
+      try {
+        if (localStorage.getItem('parla.en.theme.v1') === 'light') document.documentElement.dataset.theme = 'light';
+      } catch { /* The dark theme is also usable without browser storage. */ }
+    </script>
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="shell">
+      <aside class="sidebar" id="sidebar"></aside>
+      <div class="workspace">
+        <header class="topbar" id="topbar"></header>
+        <main class="content" id="main" tabindex="-1"></main>
+      </div>
+    </div>
+    <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
+    <noscript>Enable JavaScript and reload the page to start learning.</noscript>
+  </body>
+</html>

@@ -1,0 +1,30 @@
+# Generated files
+/Monte-Bre.html
+/Parla.html
+/dist/
+/coverage/
+node_modules/
+*.log
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.pfx
+
+# Personal course notes and local exports
+/Complete course program from scratch to A2.txt
+/backups/
+/parla-progress*.json
+
+# Editor and operating system files
+.idea/
+.vscode/
+*.swp
+*.lnk
+.DS_Store
+Thumbs.db
+Desktop.ini

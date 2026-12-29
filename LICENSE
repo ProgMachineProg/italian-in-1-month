@@ -1,0 +1,38 @@
+Monte Brè · Italian for English speakers
+Copyright (c) 2026 ProgMachineProg
+https://github.com/ProgMachineProg/italian-in-1-month
+
+Different parts of Monte Brè have different licenses. Each license applies
+only to the material described below, including in the standalone HTML.
+
+Software — MIT
+
+The application code, styles, markup, server, build tools, tests and
+technical documentation are licensed under the MIT License. This includes
+the functions and application logic in course.mjs. Keep the copyright
+and permission notice with copies or substantial portions of the software.
+
+Full text in LICENSES/MIT.txt
+https://opensource.org/license/mit
+
+Course materials — CC BY-NC-SA 4.0
+
+The original educational content of Monte Brè, including the selection and
+arrangement of lessons, explanations, examples, translations, dialogues,
+exercises, answers and checkpoints, is licensed under Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International. This applies to
+course material wherever it appears, including in course.mjs, tests,
+documentation and screenshots. The MIT license excludes that content.
+
+For noncommercial sharing, credit ProgMachineProg, link to the source
+and license, retain applicable notices and indicate any changes. Share
+adaptations under the same license or a compatible license permitted by
+its terms. Commercial use of protected course materials requires separate
+permission unless otherwise permitted by law.
+
+Full text in LICENSES/CC-BY-NC-SA-4.0.txt
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+These grants cover only rights the licensor can grant. Third-party
+materials retain their own terms. Public-domain material and uses allowed
+by law remain unaffected.
