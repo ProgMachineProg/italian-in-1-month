@@ -417,6 +417,30 @@ test('equal prompts accept the same translations across lessons without blending
   }
 });
 
+test('plural you is a cue, not a request to translate an extra number or quantifier', () => {
+  const friends = allCards.get('lesson13-reinforce-11');
+  assert.equal(friends.en, 'Are you friends? (plural)');
+  assert.equal(friends.answers[0], 'Siete amici?');
+  for (const answer of ['Siete amici?', 'Voi siete amici?', 'Siete amiche?', 'Voi siete amiche?']) {
+    assert.equal(gradeAnswer(answer, friends.answers), 'correct');
+  }
+  assert.equal(gradeAnswer('Siamo amici?', friends.answers), 'incorrect');
+  for (const lesson of courseLessons) {
+    const pairs = [
+      ...lesson.examples,
+      ...translationSetsForLesson(lesson).flatMap(set => set.cards.map(c => [c.answers[0], c.en])),
+    ];
+    for (const [it, en] of pairs) {
+      assert.doesNotMatch(en, /\((?:informal|formal|plural)\) \(/, en);
+      if (/\byou two\b/i.test(en)) assert.match(it, /\bdue\b/i, en);
+      if (/\byou all\b/i.test(en)) assert.match(it, /\btutt[ie]\b/i, en);
+      if (/\byou\b/i.test(en) && /\b(?:voi|siete|avete|andate|venite|parlate|lavorate|abitate|vedete|leggete|prendete|capite|dormite|finite|partite|arrivate|vi)\b/i.test(it)) {
+        assert.match(en, /\(plural\b/, en);
+      }
+    }
+  }
+});
+
 test('introductory exercises use vocabulary from their lessons', () => {
   const firstLessons = lessons.slice(0, 2);
   const words = text => text.toLowerCase().match(/\p{L}+/gu) ?? [];
