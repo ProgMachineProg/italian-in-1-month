@@ -346,6 +346,77 @@ test('city aliases are accepted and place grammar is still checked', () => {
   assert.equal(gradeAnswer('Vivo in Chiasso', chiasso.answers, chiasso.cityWords), 'incorrect');
 });
 
+test('Via Roma accepts both verbs and address orders in translation, review and checkpoint only', () => {
+  const id = 'lesson12-reinforce-7';
+  const state = createState();
+  recordAttempt(state, { id, grade: 'incorrect' }, 100);
+  const review = reviewCards(state, 100)[0].card;
+  const checkpoint = drawCheckpoint(courseCheckpoints[2], [], () => 0.4).find(c => c.id === id);
+  for (const card of [allCards.get(id), review, checkpoint]) {
+    assert.equal(card.id, id);
+    for (const start of ['vivo', 'abito', 'io vivo', 'io abito']) {
+      for (const address of ['in via roma a chiasso', 'a chiasso, in via roma']) {
+        assert.equal(gradeAnswer(start + ' ' + address, card.answers, card.cityWords), 'correct');
+      }
+    }
+    for (const wrong of ['Vivo in via Roma in Chiasso', 'Vivo a Chiasso', 'Vive in via Roma a Chiasso',
+      'Non vivo in via Roma a Chiasso', 'Vivo in via Roma a Milano', 'Vivo a Roma in via Chiasso']) {
+      assert.equal(gradeAnswer(wrong, card.answers, card.cityWords), 'incorrect', wrong);
+    }
+  }
+  const dictation = lessonCurriculum['12'].dictation.cards.find(c => c.sourceId === id);
+  assert.deepEqual(dictation.answers, ['Abito a Chiasso, in via Roma.']);
+  assert.equal(gradeAnswer('Vivo in via Roma a Chiasso.', dictation.answers), 'incorrect');
+});
+
+test('all residence translations preserve the same person and tense across both verbs', () => {
+  const verbs = new Map([
+    ['vivo', 'abito'], ['vivi', 'abiti'], ['vive', 'abita'], ['viviamo', 'abitiamo'],
+    ['vivete', 'abitate'], ['vivono', 'abitano'], ['vivevo', 'abitavo'], ['vivevi', 'abitavi'],
+  ].flatMap(([a, b]) => [[a, b], [b, a]]));
+  for (const lesson of courseLessons) {
+    for (const card of translationSetsForLesson(lesson).flatMap(set => set.cards)) {
+      if (!/\b(?:live|lives|lived|living)\b/i.test(card.en)) continue;
+      for (const text of card.answers) {
+        const swapped = text.toLowerCase().replace(/\b[a-z]+\b/g, word => verbs.get(word) ?? word);
+        assert.equal(gradeAnswer(swapped, card.answers), 'correct', card.id + ' ' + swapped);
+      }
+    }
+  }
+});
+
+test('equal prompts accept the same translations across lessons without blending different meanings', () => {
+  const previous = new Map();
+  for (const lesson of courseLessons) {
+    for (const card of translationSetsForLesson(lesson).flatMap(set => set.cards)) {
+      const other = previous.get(card.en);
+      if (other) {
+        for (const answer of [...card.answers, ...other.answers]) {
+          assert.equal(gradeAnswer(answer, other.answers), 'correct', other.id + ' ' + answer);
+          assert.equal(gradeAnswer(answer, card.answers), 'correct', card.id + ' ' + answer);
+        }
+      }
+      previous.set(card.en, card);
+    }
+  }
+  for (const [id, valid, invalid] of [
+    ['07-3', 'Dove vivi tu?', 'Tu dove vivi tu?'],
+    ['09-3', 'Dove abita Lei?', 'Dove abiti?'],
+    ['day1-actions-4', 'Io non abito qua', 'Io abito qua'],
+    ['day1-combine-2-chiasso', 'Io vengo da Roma e abito a Chiasso', 'Io vengo da Chiasso e abito a Roma'],
+    ['day1-intro-7', 'Io parlo l’italiano e l’inglese', 'Parlo italiano ed l’inglese'],
+    ['1-3', 'Parlo il russo', 'Parlo il il russo'],
+    ['32-2', 'Vengo da Milano', 'Sono di Milano'],
+    ['lesson122-reinforce-11', 'È una zona dove si vive bene', 'È una zona dove si abita bene'],
+    ['133-4', 'Dove ci incontriamo?', 'Dove vi incontrate?'],
+    ['lesson146-reinforce-7', 'Da sei mesi vivo qua', 'Da sei mesi vive qua'],
+  ]) {
+    const { answers } = allCards.get(id);
+    assert.equal(gradeAnswer(valid, answers), 'correct', valid);
+    assert.equal(gradeAnswer(invalid, answers), 'incorrect', invalid);
+  }
+});
+
 test('introductory exercises use vocabulary from their lessons', () => {
   const firstLessons = lessons.slice(0, 2);
   const words = text => text.toLowerCase().match(/\p{L}+/gu) ?? [];

@@ -68,7 +68,7 @@ const firstLessons = [
       q('1-1', 'My name is Luca.', ['Mi chiamo Luca', 'Io mi chiamo Luca', 'Il mio nome è Luca'], 'Start with mi chiamo.', 'To introduce yourself, say mi chiamo Luca or il mio nome è Luca.'),
       q('1-2', 'I’m from Milan.', ['Sono di Milano', 'Io sono di Milano', 'Vengo da Milano', 'Io vengo da Milano'], 'Start with sono di.', 'Use sono di followed by a city. You can also say vengo da Milano.'),
       q('1-3', 'I speak Russian.', ['Parlo russo', 'Io parlo russo', 'Parlo il russo', 'Io parlo il russo'], 'Use parlo.', 'The language usually comes right after parlo. Here you can also include the article il.'),
-      q('1-4', 'I speak Russian and Italian.', ['Parlo russo e italiano', 'Io parlo russo e italiano', 'Parlo il russo e l’italiano', 'Io parlo il russo e l’italiano'], 'The Italian word for “and” is e.', 'Use e to join the two languages.'),
+      q('1-4', 'I speak Russian and Italian.', ['Parlo russo e italiano', 'Io parlo russo e italiano', 'Parlo il russo e l’italiano', 'Io parlo il russo e l’italiano', 'Parlo russo ed italiano'], 'The Italian word for “and” is e.', 'Use e to join the two languages. Before a vowel, you may also see ed.'),
       q('1-5', 'My name is Anna. I’m from Rome.', ['Mi chiamo Anna, sono di Roma', 'Mi chiamo Anna e sono di Roma', 'Io mi chiamo Anna, sono di Roma', 'Io mi chiamo Anna e sono di Roma'], 'Combine mi chiamo and sono di.', 'Say the two sentences separately or join them with e.'),
       q('1-6-city', 'I’m from Rome and I speak Italian.', ['Sono di Roma e parlo italiano', 'Io sono di Roma e parlo italiano', 'Sono di Roma e parlo l’italiano', 'Vengo da Roma e parlo italiano'], 'Start with sono di.', 'Say where you’re from, then put the language after parlo.'),
     ],
@@ -186,7 +186,7 @@ const conversationBlock = [
       [2, 'I’m not feeling very well.', 'Non sto molto bene.', 'Non mi sento molto bene.', 'Non sto tanto bene.'],
       [3, 'Good morning, I speak Italian.', 'Buongiorno, parlo italiano.', 'Buongiorno, parlo l’italiano.'],
       [4, 'Good evening, I’d like a coffee.', 'Buonasera, vorrei un caffè.', 'Buona sera, vorrei un caffè.'],
-      [1, 'Hi, I live in Chiasso.', 'Ciao, vivo a Chiasso.', 'Ciao, abito a Chiasso.'],
+      [1, 'Hi, I live in Chiasso.', 'Ciao, vivo a Chiasso.', 'Ciao, abito a Chiasso.', 'Ciao, io vivo a Chiasso.'],
       [3, 'Good morning, a coffee, please.', 'Buongiorno, un caffè, per favore.', 'Buongiorno, vorrei un caffè, per favore.'],
       [4, 'Good evening, a table for two, please.', 'Buonasera, un tavolo per due, per favore.', 'Buonasera, vorrei un tavolo per due, per favore.'],
       [2, 'I’m very well, thanks. And you?', 'Sto molto bene, grazie. E tu?', 'Molto bene, grazie. E tu?'],
@@ -520,7 +520,7 @@ const personalInfoBlock = [
       ['How do you spell Rossi?', ['Come si scrive Rossi?'], 'Start with come si.', 'Use Come si scrive? to check the spelling.'],
     ],
     extra: [
-      [2, 'I live at 8 Via Roma.', 'Abito in via Roma al numero otto.', 'Abito in via Roma, otto.', 'Vivo in via Roma al numero otto.', 'Vivo in via Roma, otto.'],
+      [2, 'I live at 8 Via Roma.', 'Abito in via Roma al numero otto.', 'Abito in via Roma, otto.', 'Vivo in via Roma al numero otto.', 'Io abito in via Roma al numero otto.'],
       [1, 'Do you live on Via Roma?', 'Abiti in via Roma?', 'Vivi in via Roma?', 'Tu abiti in via Roma?', 'Tu vivi in via Roma?'],
       [4, 'My number is 0, 7, 6.', 'Il mio numero è zero, sette, sei.', 'Il mio numero di telefono è zero, sette, sei.'],
       [4, 'Zero, two, eight.', 'Zero, due, otto.'],
@@ -531,7 +531,7 @@ const personalInfoBlock = [
       [4, 'My number is 7, 0, 3.', 'Il mio numero è sette, zero, tre.', 'Il mio numero di telefono è sette, zero, tre.'],
       [6, 'How do you spell Chiasso?', 'Come si scrive Chiasso?'],
       [5, 'My name is Anna Rossi.', 'Mi chiamo Anna Rossi.', 'Sono Anna Rossi.', 'Io mi chiamo Anna Rossi.'],
-      [2, 'Do you live at 20 Via Roma?', 'Abiti in via Roma al numero venti?', 'Abiti in via Roma, venti?', 'Vivi in via Roma al numero venti?', 'Vivi in via Roma, venti?'],
+      [2, 'Do you live at 20 Via Roma?', 'Abiti in via Roma al numero venti?', 'Abiti in via Roma, venti?', 'Vivi in via Roma al numero venti?', 'Tu abiti in via Roma al numero venti?'],
     ],
     listening: [
       ['male', 'Write down three digits', 'Il mio numero è zero, sette, sei.', 'Write the digits in the same order.', '0, 7, 6. The zero comes first.'],
@@ -6894,7 +6894,7 @@ const socialLifeBlock = [
       [6,"Feel free to call me. (formal)", "Mi chiami pure."],
       [1,"Good evening, how’s it going?", "Buonasera, come va?"],
       [2,"The park is nearby.", "Il parco è qui vicino."],
-      [3,"Which floor do you live on? (formal)", "A che piano abita?", "Lei a che piano abita?"],
+      [3,"Which floor do you live on? (formal)", "A che piano abita?", "Lei a che piano abita?", "A che piano vive?", "A quale piano abita?", "Lei a quale piano abita?"],
       [4,"I live on the second floor.", "Abito al secondo piano.", "Io abito al secondo piano.", "Vivo al secondo piano.", "Io vivo al secondo piano."],
       [5,"The neighbour lives here. (woman)", "La vicina abita qui.", "La vicina vive qui."],
       [6,"Do you need anything? (formal)", "Ha bisogno di qualcosa?", "Lei ha bisogno di qualcosa?"],
@@ -8474,6 +8474,77 @@ const curriculumByLesson = {
   ...introTopics, ...laterCurriculum,
   ...Object.fromEntries(publishedBlocks.map(({ lesson, curriculum }) => [lesson.id, curriculum])),
 };
+
+// Combine independent choices within a translation, without accepting arbitrary word order.
+// Ambiguous forms (e.g. abito as a noun) only alternate on cards teaching both forms.
+const translationPairs = [
+  ['abito', 'vivo'], ['abiti', 'vivi'], ['abita', 'vive'], ['abitiamo', 'viviamo'],
+  ['abitate', 'vivete'], ['abitano', 'vivono'], ['abitavo', 'vivevo'], ['abitavi', 'vivevi'],
+  ['sono di', 'vengo da'], ['di dove sei', 'da dove vieni'],
+  ['tra', 'fra'],
+  ['il bus', 'l’autobus'], ['al bus', 'all’autobus'], ['del bus', 'dell’autobus'],
+  ['anch’io', 'anche io'], ['neanch’io', 'neanche io'],
+  ['e parlo l’italiano', 'e parlo italiano'], ['e parlo l’inglese', 'e parlo inglese'],
+  ['e parlo il russo', 'e parlo russo'],
+].map(pair => pair.map(text => ({ text, pattern: new RegExp('\\b' + text + '(?!\\p{L})', 'iu') })));
+
+function translationOptions(originals) {
+  const options = new Map();
+  const add = text => {
+    const key = text.toLowerCase().replace(/[.,?!]/g, '').replaceAll("'", '’');
+    if (!options.has(key)) options.set(key, text);
+  };
+  originals.forEach(add);
+  const swap = (pattern, replacement) => {
+    for (const answer of [...options.values()]) {
+      if (!pattern.test(answer)) continue;
+      add(answer.replace(pattern, match => /^[A-Z]/.test(match)
+        ? replacement[0].toUpperCase() + replacement.slice(1) : replacement));
+    }
+  };
+  // Only reuse a subject with an attested predicate, never in front of another subject.
+  for (const text of originals) {
+    const match = /^(Io|Tu|Noi|Voi|Lei|Loro) ((?:non )?(?:(?:mi|ti|si|ci|vi|ne|lo|la|gli|le) )?\p{L}+)/u.exec(text);
+    if (!match) continue;
+    const [, subject, opening] = match;
+    if (/^(come|dove|che|quando|cosa|a|da|di|oggi|domani|con|perché|quanti|quante)$/i.test(opening)) continue;
+    const pronoun = new RegExp('\\b' + subject + '\\b', 'i');
+    for (const answer of originals) {
+      const lower = answer[0].toLowerCase() + answer.slice(1);
+      if (lower.startsWith(opening + ' ') && !pronoun.test(answer)) add(subject + ' ' + lower);
+    }
+  }
+  for (const [a, b] of translationPairs) {
+    if (originals.some(s => a.pattern.test(s)) && originals.some(s => b.pattern.test(s))) {
+      swap(a.pattern, b.text);
+      swap(b.pattern, a.text);
+    }
+  }
+  swap(/\bqui\b/i, 'qua');
+  swap(/\badesso\b/i, 'ora');
+  swap(/\bstasera\b/i, 'questa sera');
+  swap(/\bda quanto tempo\b/i, 'da quanto');
+  swap(/\bdov[’']è(?!\p{L})/iu, 'dove è');
+
+  return [...options.values()];
+}
+
+// Identical prompts share alternatives, including any gender/register cues in the prompt.
+// Keep each original first so examples and dictation use exactly the recorded wording.
+function completeTranslations(cards) {
+  const answersByPrompt = new Map();
+  for (const card of cards) {
+    if (!answersByPrompt.has(card.en)) answersByPrompt.set(card.en, []);
+    answersByPrompt.get(card.en).push(...card.answers);
+  }
+  for (const card of cards) {
+    card.answers = translationOptions([card.answers[0], ...answersByPrompt.get(card.en)]);
+  }
+}
+completeTranslations(lessons.flatMap(lesson => [
+  ...lesson.cards, ...curriculumByLesson[lesson.id].translationSets.flatMap(set => set.cards),
+]));
+
 export const lessonCurriculum = Object.fromEntries(lessons.map(lesson => {
   const curriculum = curriculumByLesson[lesson.id];
   return [lesson.id, { ...curriculum, dictation: lessonDictation(lesson, curriculum.translationSets) }];
