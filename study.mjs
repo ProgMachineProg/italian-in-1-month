@@ -3,7 +3,7 @@ import { archivedCheckpointGroups, archivedCheckpointLabels, checkpointPhrasesPe
 import { allCards, revisedCityIds, skillByCard, skillById } from './practice.mjs';
 
 const day = 24 * 60 * 60 * 1000;
-const reviewIntervals = [1, 3, 7];
+export const reviewIntervals = [1, 3, 7, 14, 30];
 const reviewScheduleVersion = 2;
 export const legacyDictationKey = 'day1-dictation';
 export const checkpointQuestionTimeLimitMs = 15 * 1000;
@@ -28,7 +28,8 @@ export function italianVoice(voices, speaker) {
 export function createState() {
   return {
     sessions: {}, results: {}, review: {}, reviewScheduleVersion, practicedLessonCards: {},
-    completedLessonSteps: {}, lessonChecks: {}, dayWriting: {}, previousPractice: {},
+    completedLessonSteps: {}, lessonChecks: {}, dayWriting: {},
+    study: { days: {}, learned: {} },
     attempts: { total: 0, correct: 0 },
   };
 }
@@ -266,7 +267,7 @@ export function finishCheckpoint(state, session, now) {
   const total = session.ids.length;
   if (answers.length !== total) return false;
 
-  for (const attempt of answers) recordAttempt(state, attempt, now);
+  for (const attempt of answers) recordAttempt(state, attempt, now, { checkpoint: true });
   state.results[session.key] = {
     title: session.title, mode: session.mode, answers, total, correct: answers.filter(isUnaided).length,
     date: now, durationMs: Math.max(0, now - session.startedAt), timedOut: false,
@@ -274,20 +275,9 @@ export function finishCheckpoint(state, session, now) {
   return true;
 }
 
-export function lessonStageIds(lesson) {
-  const { speaking, writing } = lessonCurriculum[lesson.id];
-  return ['learn', 'translate', 'listen', ...(speaking ? ['speak'] : []), ...(writing ? ['write'] : [])];
-}
-
-export function lessonCheckKeys(lesson, step) {
-  const { listening, speaking, reading, writing } = lessonCurriculum[lesson.id];
-  if (step === 'listen') return listening.map((_, index) => `${lesson.id}-listen-${index}`);
-  if (step === 'speak') return speaking.map((_, index) => `${lesson.id}-speak-${index}`);
-  if (step === 'write') return [
-    ...reading.map((_, index) => `${lesson.id}-read-${index}`),
-    ...writing.map(({ key }) => `${lesson.id}-write-text-${key}`),
-  ];
-  return [];
+// Keep "listen" as the saved route for dictation in existing courses.
+export function lessonStageIds() {
+  return ['learn', 'translate', 'listen'];
 }
 
 export function isActivityPassed(state, set) {
@@ -296,17 +286,13 @@ export function isActivityPassed(state, set) {
 
 export function isLessonStepReady(state, lesson, step) {
   if (step === 'translate') return translationSetsForLesson(lesson).every(set => isActivityPassed(state, set));
-  const { dictation, writing } = lessonCurriculum[lesson.id];
-  if (step === 'listen' && !isActivityPassed(state, dictation)) return false;
-  const required = state.previousPractice?.[`${lesson.id}-${step}`] ?? lessonCheckKeys(lesson, step);
-  if (step === 'write' && writing.some(({ key }) =>
-    required.includes(`${lesson.id}-write-text-${key}`) && !state.dayWriting[key]?.trim())) return false;
-  return required.every(key => state.lessonChecks[key] === true);
+  if (step === 'listen') return isActivityPassed(state, lessonCurriculum[lesson.id].dictation);
+  return step === 'learn';
 }
 
 export function isLessonStepCompleted(state, lesson, step) {
-  return isLessonStepReady(state, lesson, step) &&
-    (step === 'translate' || state.completedLessonSteps[lesson.id]?.[step] === true);
+  if (step === 'learn') return state.completedLessonSteps[lesson.id]?.learn === true;
+  return isLessonStepReady(state, lesson, step);
 }
 
 export function isLessonCompleted(state, lesson) {
@@ -361,6 +347,94 @@ for (const { id, sourceId } of archivedCheckpointGroups.flat()) {
 }
 const dictationSources = new Map(courseActivities.filter(({ mode }) => mode === 'day-dictation').flatMap(({ cards }) =>
   cards.map(({ id, sourceId }) => [id, sourceId])));
+
+// Count only the canonical Italian wording. An accepted synonym, a repeat
+// or the corresponding dictation card must not inflate the vocabulary.
+const properNames = new Set(['Anna', 'Luca', 'Rossi', 'Chiasso', 'Lugano', 'Milano', 'Roma', 'Italia', 'Svizzera', 'Ticino']);
+const elisions = { c: 'ci', d: 'di', anch: 'anche', neanch: 'neanche', com: 'come', dov: 'dove',
+  vent: 'venti', trent: 'trenta', mezz: 'mezza', quand: 'quando', quant: 'quanto' };
+
+function vocabularyForms(text) {
+  return (text.normalize('NFC').match(/\p{L}+[’']?/gu) ?? []).flatMap(token => {
+    const word = token.replace(/[’']$/, '');
+    if (properNames.has(word)) return [];
+    const form = word.toLowerCase();
+    return [word === token ? form : elisions[form] ?? form];
+  });
+}
+
+const formsByPhrase = new Map(courseActivities.filter(set => set.mode !== 'day-dictation')
+  .flatMap(set => set.cards.map(card => [card.id, vocabularyForms(card.answers[0])])));
+
+function creditPhrase(state, attempt) {
+  if (!isUnaided(attempt)) return;
+  const id = currentCardId(dictationSources.get(attempt.id) ?? attempt.id);
+  if (formsByPhrase.has(id)) state.study.learned[id] = true;
+}
+
+export function studyDateKey(timestamp) {
+  const date = new Date(timestamp);
+  const part = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${part(date.getMonth() + 1)}-${part(date.getDate())}`;
+}
+
+function studyDay(state, timestamp) {
+  return state.study.days[studyDateKey(timestamp)] ??= { ms: 0 };
+}
+
+function restoreStudyHistory(state) {
+  state.study = { days: {}, learned: {} };
+  for (const result of Object.values(state.results)) {
+    if (result.answers?.length && Number.isFinite(result.date)) studyDay(state, result.date).answered = true;
+  }
+  for (const records of [state.results, state.sessions]) {
+    for (const [key, record] of Object.entries(records)) {
+      if (!courseActivityIds.has(key) && key !== legacyDictationKey) continue;
+      for (const attempt of [...(record.credited ?? []), ...(record.answers ?? [])]) creditPhrase(state, attempt);
+    }
+  }
+}
+
+// Split at local midnight, including days affected by daylight saving.
+export function addStudyTime(state, start, end) {
+  while (start < end) {
+    const midnight = new Date(start);
+    midnight.setHours(24, 0, 0, 0);
+    const stop = Math.min(end, midnight.getTime());
+    studyDay(state, start).ms += stop - start;
+    start = stop;
+  }
+}
+
+export function studyOverview(state, now = Date.now()) {
+  const { days, learned } = state.study;
+  const forms = new Set(Object.keys(learned).flatMap(id => formsByPhrase.get(id) ?? []));
+  const total = Object.values(days).reduce((sum, entry) => sum + entry.ms, 0);
+  const today = days[studyDateKey(now)]?.ms ?? 0;
+  const cursor = new Date(now);
+  const studied = () => {
+    const entry = days[studyDateKey(cursor)];
+    return entry?.answered || entry?.ms >= 60_000;
+  };
+  // Yesterday's streak stays alive until today ends.
+  if (!studied()) cursor.setDate(cursor.getDate() - 1);
+  let streak = 0;
+  while (studied()) {
+    streak++;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return { total, today, streak, forms: forms.size };
+}
+
+export function studySeries(state, year, month = null) {
+  const monthly = month === null;
+  const series = Array(monthly ? 12 : new Date(year, month + 1, 0).getDate()).fill(0);
+  for (const [key, entry] of Object.entries(state.study.days)) {
+    const [y, m, d] = key.split('-').map(Number);
+    if (y === year && (monthly || m === month + 1)) series[monthly ? m - 1 : d - 1] += entry.ms;
+  }
+  return series;
+}
 
 export function isPracticedReviewCard(state, id) {
   return reviewLessonsByCard.has(id) && state.practicedLessonCards?.[id] === true;
@@ -471,33 +545,14 @@ function migrateDayOneDictation(state) {
   delete state.sessions[legacyDictationKey];
 }
 
-// Keep the original requirements only for stages finished before lessons 3 and 4 grew.
-function preserveCompletedPractice(state) {
-  if (state.previousPractice) return;
-  state.previousPractice = {};
-  for (const lesson of courseLessons.filter(({ id }) => id === '3' || id === '4')) {
-    const id = lesson.id;
-    const originalChecks = {
-      listen: [`${id}-listen-0`, `${id}-listen-1`],
-      speak: [`${id}-speak-0`, `${id}-speak-1`, `${id}-speak-2`],
-      write: [`${id}-read-0`, `${id}-read-1`, `${id}-write-text-${lessonCurriculum[id].writing[0].key}`],
-    };
-    for (const [step, checks] of Object.entries(originalChecks)) {
-      if (!state.completedLessonSteps[id]?.[step]) continue;
-      const key = `${id}-${step}`;
-      state.previousPractice[key] = checks;
-      if (!isLessonStepReady(state, lesson, step)) delete state.previousPractice[key];
-    }
-  }
-}
-
 export function migrateStudyState(state) {
+  // Read original dates before older migrations synthesize missing ones.
+  if (!state.study) restoreStudyHistory(state);
   state.completedLessonSteps ??= {};
   state.lessonChecks ??= {};
   state.dayWriting ??= {};
   state.practicedLessonCards ??= {};
   migrateDayOneDictation(state);
-  preserveCompletedPractice(state);
   const legacyReview = Object.keys(state.review).some(id => skillById.has(id));
   migrateReview(state);
   migrateFirstReviewDates(state);
@@ -593,8 +648,10 @@ function migrateFirstReviewDates(state) {
   }
 }
 
-export function recordAttempt(state, attempt, now = Date.now(), { reviewing = false } = {}) {
+export function recordAttempt(state, attempt, now = Date.now(), { reviewing = false, checkpoint = false } = {}) {
   const unaided = isUnaided(attempt);
+  studyDay(state, now).answered = true;
+  if (!reviewing && !checkpoint) creditPhrase(state, attempt);
   state.attempts.total += 1;
   state.attempts.correct += Number(unaided);
   if (!reviewing) rememberReviewCard(state, attempt.id);

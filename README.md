@@ -24,19 +24,25 @@ Open [http://127.0.0.1:4174](http://127.0.0.1:4174/) in a desktop browser. Press
 
 ## How to study
 
-**30-day plan.** With four hours of focused study each day, you can finish the entire course in a month. Aim for four lessons and one checkpoint a day, with time for review, listening and speaking.
+**30-day plan.** With four hours of focused study each day, you can finish the entire course in a month. Aim for four lessons and one checkpoint a day, with time for review.
 
 1. **Learn** a pattern from short examples. Play the Italian aloud and repeat it.
 2. **Translate** six model sentences and twelve new combinations from English into Italian.
-3. **Listen** to short conversations, answer questions and type the same 18 phrases from dictation.
-4. **Speak** before revealing the sample replies. Compare your answer with the example.
-5. **Read and write** short texts, messages and replies. Completing each step unlocks the next.
+3. **Dictation** uses the same 18 phrases. Listen, type what you hear and press **F2** to replay. Completing the dictation finishes the lesson.
 
 **Checkpoints** follow every four lessons. You get nine random phrases from each lesson, shuffled together. Score at least **31/36** within **15 seconds per phrase**. If the timer goes below zero, you can finish typing, but the answer earns no points. Leaving or refreshing resets the attempt.
 
-**Review** brings back the exact phrases you missed. In translation and dictation, mistakes and hints also send the phrase to the end of the current queue. Fixing it in the lesson keeps it on today's review list. Correct answers in scheduled review move it forward by 1, 3 and 7 days in sequence.
+**Review** brings back the exact phrases you missed. In translation and dictation, mistakes and hints also send the phrase to the end of the current queue. Fixing it in the lesson keeps it on today's review list. Each correct answer without help in scheduled review sets the next interval to **1, 3, 7, 14, then 30 days**. Answer correctly at the end of the 30-day interval to finish. A mistake or hint restarts the sequence and brings the phrase back at the end of the round.
+
+**Progress** shows your study time, current streak and Italian word forms learned. Press **D** for days in a month or **M** for months in a year. Use **U** and **O** to move between periods.
+
+- A correct, unaided translation or dictation adds the word forms from the main Italian answer. *Vivo* and *vivi* count separately. Repeated words, names and alternative answers add no extra forms.
+- Study time pauses outside lessons and exercises, when the window loses focus, or after one minute without interaction. Earlier versions did not record time.
+- Answer a question or study for one minute to count a day towards your streak. Older saves contribute word forms from recorded answers and study days from dated results.
 
 ### Keyboard shortcuts
+
+On **Lessons**, press **/** to search by number, title or Italian expression. **Enter** opens the first unlocked match. **Esc** clears the search and returns to the current lesson. **Progress** groups your results by course stage.
 
 Press the key shown on a button to use it. **L**, **R** and **P** open Lessons, Review and Progress. **N** opens the next available lesson or moves forward, **S** starts practice and **B** goes back. The numbered keys open unlocked lesson steps. Press two-letter labels in sequence (for example, **J** then **A**). Letter and number shortcuts are suspended while typing. Use the displayed **Alt** combinations there.
 
@@ -49,9 +55,8 @@ Open **Shortcuts** in the top bar with **Alt + /**, even while typing. You can a
 | Tab / Shift+Tab | Move between controls |
 | ↑ / ↓ | Move between items outside text fields |
 | ← / → | Switch between unlocked lesson steps outside text fields |
-| Enter | Open a task, submit an answer or continue. On a checkbox, confirm the task and move on |
-| Space | Check or uncheck a box without moving on |
-| Ctrl + Enter | Advance when the step is ready. In a writing task, show the sample after typing your response |
+| Enter | Open a task, submit an answer or continue |
+| Ctrl + Enter | Advance when the step is ready |
 | F2 | Play the selected audio or repeat a dictation prompt |
 | F8 | Cycle the accent on the vowel before the cursor, for example e → è → é → e |
 | Alt + H / O | Request a hint or check a spoken answer when available |
@@ -59,12 +64,12 @@ Open **Shortcuts** in the top bar with **Alt + /**, even while typing. You can a
 | Alt + C | Open the cancel attempt dialog for translation or dictation |
 | Esc | Stop playback, close an open panel or go back |
 
-In writing tasks, **Enter** starts a new line. The checkpoint timer keeps running while a dialog is open.
+The checkpoint timer keeps running while a dialog is open.
 
 ### Audio and saved progress
 
 - Audio uses the browser’s speech synthesis. If playback is silent, check that your system has an Italian voice available and reload the page.
-- Progress, writing drafts and theme settings live in your browser’s local storage. Use the same browser profile and address each time. Switching between `localhost` and `127.0.0.1`, changing the port or opening the standalone file uses separate storage.
+- Progress, draft answers and theme settings live in your browser’s local storage. Use the same browser profile and address each time. Switching between `localhost` and `127.0.0.1`, changing the port or opening the standalone file uses separate storage.
 - **Progress → Start over** keeps a local backup. **Restore previous progress** brings it back. Clearing site data removes both the progress and the backup.
 
 ## Course outline

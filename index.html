@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#181818">
+    <meta name="theme-color" content="#151619">
     <title>Monte Brè · Italian for beginners · English edition</title>
     <link rel="license" href="./LICENSE">
     <script>
@@ -15,6 +15,67 @@
     <script type="module" src="./app.mjs"></script>
   </head>
   <body>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="evening" x2="0" y2="1">
+          <stop stop-color="#5265a1"/><stop offset=".42" stop-color="#b094c4"/>
+          <stop offset=".7" stop-color="#ffc497"/><stop offset="1" stop-color="#e48e90"/>
+        </linearGradient>
+        <linearGradient id="water" x2=".16" y2="1">
+          <stop stop-color="#dca6ac"/><stop offset=".33" stop-color="#8086bc"/><stop offset="1" stop-color="#465b93"/>
+        </linearGradient>
+        <linearGradient id="shore" x2="0" y2="1">
+          <stop stop-color="#32416b"/><stop offset="1" stop-color="#172846"/>
+        </linearGradient>
+        <linearGradient id="haze">
+          <stop stop-color="#202f52"/><stop offset=".45" stop-color="#202f52" stop-opacity=".91"/>
+          <stop offset=".75" stop-color="#202f52" stop-opacity=".17"/><stop offset="1" stop-color="#202f52" stop-opacity="0"/>
+        </linearGradient>
+        <path id="cypress" d="M0 0q-7-4 0-42Q7-4 0 0" fill="#14213d"/>
+        <g id="villa">
+          <path fill="#e6aa88" d="M0 0h26v17H0z"/><path fill="#915e6e" d="M18 0h8v17h-8z"/>
+          <path fill="#713e54" d="M-3 1l6-6h18l8 6z"/><path fill="#cc6c58" d="M-3 1l6-6h18l-4 6z"/>
+          <path stroke="#463d5c" stroke-width="2" d="M4 4v4m5-4v4m5-4v4M4 11v4m10-4v4m-5-4v6"/>
+          <path stroke="#ffdc92" stroke-width="2" d="M22 4v4M4 11v4"/>
+        </g>
+        <symbol id="lake" viewBox="0 0 980 152" preserveAspectRatio="xMaxYMid slice">
+          <path fill="url(#evening)" d="M0 0h980v152H0z"/>
+          <circle cx="704" cy="61" r="38" fill="#ffdeb3" opacity=".12"/>
+          <circle cx="704" cy="61" r="23" fill="#fff0c8"/>
+          <path fill="#ffdfca" opacity=".38" d="M508 43h133l-55-3-6-2-41 1zm206-15h86l-25-3-15 1zm-86 35h62l-25-2zm97-14h141l-37-4-24 2-44-1z"/>
+          <path fill="none" stroke="#343657" stroke-width="1.5" stroke-linecap="round" d="M603 22q5 0 8 4 1-4 7-6m9 12q4 0 6 3 1-3 5-4m-49 6q3 0 5 3 1-3 4-4"/>
+          <path fill="#977ea0" d="M385 90l82-54 109 36 41-13 21 9 11-2 26 11 19-5 16 5 18-11 15-3 36-25 36 24 51 42H385z"/>
+          <path fill="#69689a" d="M322 70l102-55 87 20 28 15 28 5 31 20 21 1 36 12 27 5 34-10 32-12 14-10 33-12 36-25 49 30 37 50H322z"/>
+          <path fill="#525881" d="M948 9l-64 6-22 17-36 8-49 35-16 4-20 13-40 8h269z"/>
+          <path fill="#424f81" d="M271 105V1l140 14 100 51 44 5 41 16 30 4 24 9 50 5z"/>
+          <path fill="url(#water)" d="M0 100h980v52H0z"/>
+          <path fill="#ffddab" opacity=".74" d="M672 101h66l-43 2 25 2-53 2 48 1 11 2-55 2 31 1-8 2 36 1-44 2 24 2-32 1 18-3-26-2 5-2-14-1 17-4-15-3 32-2z"/>
+          <path stroke="#ffc69d" opacity=".8" d="M694 124h25m-43 4h27m-13 5h30m-38 4h11m4 6h16m-50-17h7m-58-14h35m-10 5h14m93-6h28m-51 12h21"/>
+          <path fill="#2c406b" d="M111 45l303-24 90 38 41 26 52 14 18 2 13 4-32 1-38 6H111z"/>
+          <path fill="url(#shore)" d="M742 103l47-17 18-11 36-8 10-8 34-18 26-4 26-21 41-19v109z"/>
+          <path stroke="#f7b87e" stroke-width="2" stroke-dasharray="1 5 3 7" d="M764 98l72-16 34-13 56-11M589 98l-52-12"/>
+          <path fill="#232f54" opacity=".66" d="M780 104h200v48H760l39-6-19-4 59-6-65-2 43-5-9-4 31-3-75-5 39-5z"/>
+          <path fill="#1a2c4d" d="M980 80l-76-3-55 17-26 1-44 10 6 4 58 6 46 6 91 7z"/>
+          <use href="#villa" transform="translate(798 97) scale(.55)"/><use href="#villa" transform="translate(815 93) scale(.8)"/>
+          <use href="#cypress" transform="translate(840 107) scale(.72)"/>
+          <path fill="#eeb589" d="M846 110V67h12v43zm-14 0V95l8-8 13 8v15z"/>
+          <path fill="#a36c74" d="M853 68h5v42h-5z"/><path fill="#482e48" d="M844 68l8-24 8 24zm-14 27 10-10 14 10z"/>
+          <path fill="#283455" d="M848 78v-4a2 2 0 0 1 4 0v4zm-10 31v-7a2 2 0 0 1 4 0v7z"/>
+          <circle cx="850" cy="84" r="2" fill="#fff3c5"/>
+          <use href="#villa" x="860" y="93"/><use href="#villa" transform="translate(878 80) scale(1.22)"/>
+          <use href="#villa" x="902" y="91"/><use href="#villa" x="890" y="102"/>
+          <use href="#cypress" x="871" y="113"/><use href="#cypress" x="916" y="98"/>
+          <path fill="#192845" d="M772 110l98 1 28-16 47-15 35 4v68H852l-26-16 34-9z"/>
+          <path stroke="#ffbf78" stroke-width="2" stroke-dasharray="2 5 1 4" d="M789 109l81 4m-36 4h12m-46 5h7m-1 5h7"/>
+          <use href="#cypress" transform="translate(926 128) scale(1.85)"/><use href="#cypress" transform="translate(940 116) scale(1.45)"/>
+          <use href="#cypress" transform="translate(965 135) scale(2.9)"/>
+          <path fill="#111d38" d="M980 88l-15 8-8-1-27 18-16 1-25 12-10-2-23 13-42 5-37 10h203z"/>
+          <path fill="#ffedd3" d="M653 126l11-19v19zm13 0v-14l7 14z"/>
+          <path fill="#293759" d="M651 128h24l-4 3h-16z"/>
+          <path fill="url(#haze)" d="M0 0h740v152H0z"/>
+        </symbol>
+      </defs>
+    </svg>
     <a class="skip-link" href="#main">Skip to content</a>
     <div class="shell">
       <aside class="sidebar" id="sidebar"></aside>
@@ -46,6 +107,7 @@
             <div><dt>Review</dt><dd><kbd>Alt + 2</kbd></dd></div>
             <div><dt>Progress</dt><dd><kbd>Alt + 3</kbd></dd></div>
             <div><dt>Switch theme</dt><dd><kbd>Alt + 4</kbd></dd></div>
+            <div><dt>Search lessons</dt><dd><kbd>/</kbd></dd></div>
             <div><dt>Next / previous control</dt><dd><kbd>Tab</kbd> <kbd>Shift + Tab</kbd></dd></div>
             <div><dt>Move between items</dt><dd><kbd>↑</kbd> <kbd>↓</kbd></dd></div>
             <div><dt>Unlocked lesson steps</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div>
@@ -56,8 +118,7 @@
           <h3>Practice</h3>
           <dl>
             <div><dt>Open, check or continue</dt><dd><kbd>Enter</kbd></dd></div>
-            <div><dt>Next step or writing sample</dt><dd><kbd>Ctrl + Enter</kbd></dd></div>
-            <div><dt>Toggle a checkbox</dt><dd><kbd>Space</kbd></dd></div>
+            <div><dt>Continue to the next step</dt><dd><kbd>Ctrl + Enter</kbd></dd></div>
             <div><dt>Play / replay audio</dt><dd><kbd>F2</kbd></dd></div>
             <div><dt>Accent the previous vowel</dt><dd><kbd>F8</kbd></dd></div>
             <div><dt>Hint / spoken answer</dt><dd><kbd>Alt + H</kbd> <kbd>Alt + O</kbd></dd></div>
@@ -66,7 +127,7 @@
           </dl>
         </section>
       </div>
-      <p>Arrows move the cursor while typing. In writing tasks, Enter starts a new line. The checkpoint timer keeps running.</p>
+      <p>Arrows move the cursor while typing. The checkpoint timer keeps running.</p>
     </dialog>
     <noscript>Enable JavaScript and reload the page to start learning.</noscript>
   </body>

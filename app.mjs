@@ -4,11 +4,16 @@ import {
   addSessionAnswer, canOpenCheckpoint, canOpenLesson, checkpointPassScore, checkpointQuestionTimeLimitMs, checkpointSize, checkpointTimeLeft, correctActivityAnswers,
   courseStageProgress, createState, drawCheckpoint, explainAnswer, extendTranslationSession, finishCheckpoint, gradeAnswer,
   isActivityPassed, isCheckpointCompleted, isCheckpointPassed, isUnaided as correct, italianVoice,
-  isLessonCompleted, isLessonStepCompleted, isLessonStepReady, isPracticedReviewCard, legacyDictationKey, lessonCheckKeys,
+  isLessonCompleted, isLessonStepCompleted, isLessonStepReady, isPracticedReviewCard, legacyDictationKey,
   lessonStageIds, migrateStudyState, recordAttempt, reviewCards, translationSetsForLesson,
+  addStudyTime, studyDateKey, studyOverview, studySeries, reviewIntervals,
 } from './study.mjs';
 
 const icons = {
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M7 14h3m4 0h3M7 17h3"/>',
+  flame: '<path d="M12 22c5 0 8-3.5 8-8 0-3.2-1.4-5-3.6-7 .1 2.4-.9 3.2-1.9 3.8 0-3.7-1.7-6.7-5-9C9.8 7.6 4 9.4 4 14c0 4.5 3 8 8 8Z"/><path d="M9 19c0-1.6 1.5-3 3-5 1.3 2 3 3.4 3 5a3 3 0 0 1-6 0Z"/>',
+  mountain: '<path d="m2 19 8-14 8 14H2zm12-7 3-5 6 12h-5M7 11l3 2 2-2"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',
   book: '<path d="M4 19V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14H6a2 2 0 0 0 0 4h14M4 19a2 2 0 0 1 2-2h14M8 8h8m-8 4h5"/>',
   repeat: '<path d="M20 7H7a4 4 0 0 0-4 4m13-8 4 4-4 4M4 17h13a4 4 0 0 0 4-4M8 13l-4 4 4 4"/>',
   clipboard: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1m-6 7 2 2 4-4m-6 8h6"/>',
@@ -76,13 +81,13 @@ function icon(name, size = 20) {
 }
 
 function themeLabel(dark) {
-  return `${icon(dark ? 'moon' : 'sun', 17)}<span>Dark mode</span>`;
+  return `${icon(dark ? 'moon' : 'sun', 17)}<span>${dark ? 'Dark' : 'Light'} mode</span>`;
 }
 
 function applyTheme(theme) {
   const dark = theme !== 'light';
   root.dataset.theme = dark ? 'dark' : 'light';
-  themeColor.setAttribute('content', dark ? '#181818' : '#f8f7f2');
+  themeColor.setAttribute('content', dark ? '#151619' : '#f6f7fa');
   const toggle = topbar.querySelector('.theme-toggle');
   if (toggle) {
     toggle.setAttribute('aria-pressed', String(dark));
@@ -127,9 +132,62 @@ function replaceProgress(next, message) {
     return;
   }
   saved = next;
+  chartDate = new Date();
   announcement.textContent = message;
   navigate('course');
 }
+
+// Only count time on a lesson or exercise while this window has focus.
+// A heartbeat saves long reading sessions without counting idle tabs.
+let activeSince = null;
+let lastInteraction = 0;
+let studyScreen = false;
+const idleLimit = 60_000;
+
+function flushClock(now = Date.now()) {
+  if (activeSince === null) return;
+  const end = Math.min(now, lastInteraction + idleLimit);
+  if (end > activeSince) {
+    addStudyTime(saved, activeSince, end);
+    persist();
+  }
+  activeSince = end < now ? null : now;
+}
+
+function pauseClock() {
+  flushClock();
+  activeSince = null;
+}
+
+function resumeClock() {
+  if (!studyScreen || document.hidden || !document.hasFocus() || document.querySelector('dialog[open]')) return;
+  const now = Date.now();
+  if (now - lastInteraction > idleLimit) flushClock(now);
+  lastInteraction = now;
+  activeSince ??= now;
+}
+
+function syncClock() {
+  const studying = !!main.querySelector('.lesson-module:not(:has(.lesson-result)), .translation-card');
+  if (studyScreen === studying) return;
+  studyScreen = studying;
+  if (studying) resumeClock();
+  else pauseClock();
+}
+
+for (const event of ['pointerdown', 'keydown', 'input', 'wheel']) {
+  document.addEventListener(event, resumeClock, { capture: true, passive: true });
+}
+window.addEventListener('blur', pauseClock);
+window.addEventListener('focus', resumeClock);
+document.addEventListener('visibilitychange', () => document.hidden ? pauseClock() : resumeClock());
+document.addEventListener('toggle', event => {
+  if (event.target.matches('dialog')) event.target.open ? pauseClock() : resumeClock();
+}, true);
+setInterval(() => {
+  if (activeSince !== null) flushClock();
+  if (progressDate && progressDate !== studyDateKey(Date.now())) render();
+}, 10_000);
 
 function currentRoute() {
   let [page, id, step] = location.hash.slice(1).split('/');
@@ -146,13 +204,16 @@ function currentRoute() {
   if (page === 'day') {
     if (id === '1' && step === 'finish') target = checkpointHref();
     else if (id === '1' && step === 'ticino' && !isLessonLocked(courseLessons[1])) target = 'lesson/2/learn';
-    else if (id === '1' && ['study', 'translate', 'listen', 'speak', 'write'].includes(step)) {
+    else if (id === '1' && ['speak', 'write'].includes(step)) target = lessonResumeHref(courseLessons[0]);
+    else if (id === '1' && ['study', 'translate', 'listen'].includes(step)) {
       target = `lesson/1/${step === 'study' ? 'translate' : step}`;
     } else target = 'course';
   } else if (lesson && isLessonLocked(lesson)) target = 'course';
   else if (checkpoint && !canOpenCheckpoint(saved, checkpoint)) target = 'course';
   else if (oldDictation) target = lessonResumeHref(lesson);
-  else if (lesson && page === 'lesson' && !step) target = lessonResumeHref(lesson);
+  else if (lesson && page === 'lesson' && !lessonStageIds().includes(step)) {
+    target = step && lessonCompleted(lesson) ? 'course' : lessonResumeHref(lesson);
+  }
   else if (page === 'test' || expiredTest || (page === 'checkpoint' && !id)) target = checkpointHref(checkpoint);
   if (target) {
     history.replaceState(history.state, '', `#${target}`);
@@ -192,29 +253,26 @@ function renderChrome(route) {
   const completion = courseCompletion();
   const done = completion.filter(Boolean).length;
   const stages = courseStageProgress(completion);
-  const lessonId = route.page === 'lesson' ? topic(route.id)?.id : activitiesByKey.get(route.id)?.lesson.id;
-  const number = courseNumbers.get(lessonId ?? route.id);
-  const stage = stages.find(item => number >= item.first && number <= item.last) ?? stages.find(item => item.current);
   sidebar.innerHTML = `
     <a class="brand" href="#course" aria-label="Monte Brè — Italian course">
-      <span class="brand-icon">${icon('speech', 24)}</span><span class="wordmark">Monte Brè<span>.</span></span>
+      <span class="brand-icon">${icon('mountain', 26)}</span><span class="wordmark">Monte Brè</span>
     </a>
     <nav class="nav" aria-label="Navigation">${routes.map(item => `
       <a class="nav-link${area === item.id ? ' active' : ''}" href="#${item.id}"${area === item.id ? ' aria-current="page"' : ''}>
         ${icon(item.icon, 19)}<span>${item.text}</span>${item.id === 'review' && count ? `<span class="nav-count">${count}</span>` : ''}
       </a>`).join('')}</nav>
     <a class="sidebar-progress" href="#progress">
-      <span class="sidebar-progress-heading">Course progress <span>${done} / ${plannedCourseSize}</span></span>
+      <span class="sidebar-progress-heading">Course progress <span>${Math.round(100 * done / plannedCourseSize)}%</span></span>
       <span class="mini-progress" aria-hidden="true">${stages.map(progressTrack).join('')}</span>
-      <span class="sidebar-progress-note">${done === plannedCourseSize ? 'Course complete' : `Available lessons · ${completion.length}`}</span>
+      <span class="sidebar-progress-note">${done === plannedCourseSize ? 'Course complete' : `${done} of ${plannedCourseSize} lessons complete`}</span>
     </a>`;
   const label = routes.find(item => item.id === area).text;
   const sub = route.page === 'lesson' ? topic(route.id)?.title : route.page === 'session' ? 'Exercises'
     : route.page === 'results' ? 'Results' : route.page === 'checkpoint' ? 'Checkpoint' : null;
   const dark = root.dataset.theme === 'dark';
-  topbar.innerHTML = `<div class="breadcrumb"><span class="breadcrumb-root">Italian</span>${icon('chevron', 13)}
+  topbar.innerHTML = `<div class="breadcrumb"><span class="breadcrumb-root"><span class="italian-flag" aria-hidden="true"></span>Italian</span>${icon('chevron', 13)}
     <span>${label}</span>${sub ? `${icon('chevron', 13)}<span>${esc(sub)}</span>` : ''}</div>
-    <div class="topbar-actions"><span class="language"><span class="italian-flag" aria-hidden="true"></span>Italian <span class="level">${esc(stage.level)}</span></span>
+    <div class="topbar-actions">
       <button class="theme-toggle" type="button" aria-pressed="${dark}">${themeLabel(dark)}</button>
       <button class="shortcut-toggle" type="button" aria-haspopup="dialog" aria-controls="shortcuts"
         aria-keyshortcuts="Alt+/" title="Keyboard shortcuts (Alt + /)">Shortcuts <kbd>?</kbd></button></div>`;
@@ -277,7 +335,7 @@ function renderLessonCard(lesson) {
       <span class="topic-icon ${lesson.color}">${icon(lesson.icon, 22)}</span>
       <span class="lesson-copy"><span class="lesson-meta">${lessonLabel(lesson.id)}${status ? ` <span class="lesson-status">· ${status}</span>` : ''}</span>
       <strong>${lesson.title}</strong><span class="lesson-subtitle">${lesson.subtitle}</span></span>
-      <span class="card-arrow">${icon(locked ? 'lock' : done ? 'check' : 'chevron', 17)}</span>`;
+      <span class="card-arrow">${locked ? icon('lock', 17) : done ? icon('check', 18) : (status ? 'Continue' : 'Start') + icon('arrow', 18)}</span>`;
   return locked ? `<div class="lesson-card is-locked" role="group" aria-disabled="true">${content}</div>`
     : `<a class="lesson-card ${done ? 'is-complete' : 'next-card'}" href="#${lessonHref(lesson)}">${content}</a>`;
 }
@@ -291,13 +349,13 @@ function renderCheckpointCard(checkpoint) {
   const checkpointCard = `<span class="topic-icon blue">${icon('flag', 22)}</span>
     <span class="lesson-copy"><span class="lesson-meta">${lessonLabel(checkpoint.id)}${done ? ' <span class="lesson-status">· Passed</span>' : ''}</span>
       <strong>${checkpointTitle(checkpoint)}</strong><span class="lesson-subtitle">${subtitle}${unlocked && result ? ` · ${checkpointResultStatus(result, checkpoint)}` : ''}</span></span>
-    <span class="card-arrow">${icon(!unlocked ? 'lock' : done ? 'check' : 'chevron', 19)}</span>`;
+    <span class="card-arrow">${!unlocked ? icon('lock', 17) : done ? icon('check', 18) : (result ? 'Try again' : 'Start') + icon('arrow', 18)}</span>`;
   return unlocked ? `<a class="lesson-card ${done ? 'is-complete' : 'next-card'}" href="#${checkpointHref(checkpoint)}">${checkpointCard}</a>`
     : `<div class="lesson-card is-locked" role="group" aria-disabled="true">${checkpointCard}</div>`;
 }
 
 function progressTrack({ done, size }) {
-  return `<span class="stage-track" aria-hidden="true" style="flex-grow:${size}"><span style="width:${100 * done / size}%"></span></span>`;
+  return `<span class="stage-track" aria-hidden="true"><span style="width:${100 * done / size}%"></span></span>`;
 }
 
 function renderCourseStage(stage) {
@@ -305,11 +363,13 @@ function renderCourseStage(stage) {
   const cards = items.map(({ lesson, checkpoint }) => lesson ? renderLessonCard(lesson) : renderCheckpointCard(checkpoint));
   return `<details class="course-stage${stage.complete ? ' is-complete' : ''}${stage.current ? ' is-current' : ''}"${stage.current ? ' open' : ''}>
     <summary>
+      <svg class="scenery" aria-hidden="true"><use href="#lake"/></svg>
       <span class="stage-copy">
-        <span class="stage-meta">Stage ${stage.number} · ${stage.level} · Lessons ${stage.first}–${stage.last}</span>
+        <span class="stage-meta"><span class="level">${stage.level}</span>Stage ${stage.number} · Lessons ${stage.first}–${stage.last}</span>
         <strong>${esc(stage.title)}</strong>
+        <span class="stage-score">${progressTrack(stage)}${stage.done} / ${stage.size}</span>
       </span>
-      <span class="stage-score">${stage.complete ? completedMark() : ''}${stage.done} / ${stage.size}${progressTrack(stage)}</span>
+      ${stage.complete ? completedMark() : ''}
       ${icon('chevron', 18)}
     </summary>
     ${cards.length ? `<div class="lesson-grid">${cards.join('')}</div>` : `<p class="stage-preview">${esc(stage.goal)}</p>`}
@@ -319,10 +379,40 @@ function renderCourseStage(stage) {
 
 function renderCourse() {
   const stages = courseStageProgress(courseCompletion());
-  return `${sectionHeader('Lessons', 'Italian for beginners')}
+  return `<div class="course-heading">${sectionHeader('Lessons')}
+      <label class="lesson-search">${icon('search', 18)}
+        <input id="lesson-search" type="search" autocomplete="off" aria-label="Search by lesson number, topic or phrase" placeholder="Search lessons…" aria-keyshortcuts="/">
+        <kbd aria-hidden="true">/</kbd>
+      </label></div>
+    <div id="search-results" role="status" class="muted"></div>
     <section class="course-stages" aria-label="Course stages">
       ${stages.map(renderCourseStage).join('')}
     </section>`;
+}
+
+function filterLessons(field) {
+  const query = field.value.toLowerCase().trim();
+  if (query) window.scrollTo(0, 0);
+  const number = query.match(/^(?:lesson\s*)?(\d+)$/)?.[1];
+  let matches = 0;
+  for (const group of main.querySelectorAll('.course-stage')) {
+    if (!group.hasAttribute('data-expanded')) group.dataset.expanded = String(group.open);
+    let found = 0;
+    for (const card of group.querySelectorAll('.lesson-card')) {
+      const copy = card.querySelector('.lesson-copy');
+      const text = [...copy.children].map(el => el.textContent).join(' ').toLowerCase();
+      card.hidden = number ? Number(text.match(/\d+/)[0]) !== Number(number) : !text.includes(query);
+      if (!card.hidden) found++;
+    }
+    matches += found;
+    group.hidden = !found;
+    group.open = query ? !!found : group.dataset.expanded === 'true';
+    if (!query) delete group.dataset.expanded;
+  }
+  main.querySelector('.course-stages').classList.toggle('filtered', !!query);
+  main.querySelector('#search-results').textContent = !query ? '' : !matches ? 'No matches. Try a lesson number or another word.'
+    : `${matches} ${matches === 1 ? 'lesson' : 'lessons'} found`;
+  bindKeyTips();
 }
 
 function back(href, label) {
@@ -333,69 +423,25 @@ function audioButton(text, label = 'Play phrase', speaker = '') {
   return `<button class="audio-button" type="button" data-action="speak" data-text="${esc(text)}" data-speaker="${esc(speaker)}" aria-label="${esc(label)}" aria-keyshortcuts="${audioShortcut}" title="${esc(label)} (${audioShortcut})">${icon('sound', 20)}</button>`;
 }
 
-function audioShortcutHint() {
-  return `<p class="muted audio-shortcut-hint"><kbd>Tab</kbd> select audio · <kbd>${audioShortcut}</kbd> play</p>`;
-}
-
 function completedMark() {
   return `<span class="task-check" role="img" aria-label="Completed">${icon('check', 15)}</span>`;
 }
 
-function updateTaskIndicators(panel) {
-  for (const indicator of panel.querySelectorAll('.task-progress')) {
-    const task = indicator.closest('.day-activity, .day-exercise, .day-lesson-prompts li');
-    const checks = task.querySelectorAll('input[data-lesson-check]');
-    const done = [...checks].filter(check => check.checked && !check.disabled).length;
-    const count = checks.length > 1 ? `${done} of ${checks.length}` : '';
-    indicator.innerHTML = count + (done && done === checks.length ? completedMark() : '');
-  }
-}
-
-function renderDayPractice(set) {
+function renderLessonDictation(lesson) {
+  const { dictation: set } = lessonCurriculum[lesson.id];
   const active = saved.sessions[set.id];
   const result = saved.results[set.id];
   const score = active ? sessionScore(active) : activityScore(set);
   const passed = activityPassed(set);
   const label = active && passed ? 'Retry · ' : '';
-  return `<div class="day-practice-row">
-    <div><strong>${set.title}</strong>${passed ? completedMark() : ''}<p class="muted">${active || result ? `${label}${score} of ${set.cards.length} correct` : `${set.cards.length} phrases from translation practice`}</p></div>
-    ${active ? `<a class="button secondary" href="#session/${set.id}" aria-label="Continue · ${set.title}">Continue${icon('arrow', 18)}</a>`
-      : `<button class="button secondary" type="button" data-action="start" data-key="${set.id}">${result ? passed ? 'Repeat' : 'Fix mistakes' : 'Start'}${icon('arrow', 18)}
+  return `<p class="day-instruction">Listen and type each phrase in Italian. Press <kbd>${audioShortcut}</kbd> to replay.</p>
+  <div class="day-translation-list"><div class="day-practice-row">
+    <div><strong>${set.cards.length} phrases from translation practice</strong>${passed ? completedMark() : ''}
+      <p class="muted">${label}${score} of ${set.cards.length} correct</p></div>
+    ${active ? `<a class="button primary" href="#session/${set.id}" aria-label="Continue · ${set.title}">Continue${icon('arrow', 18)}</a>`
+      : `<button class="button primary" type="button" data-action="start" data-key="${set.id}">${result ? passed ? 'Repeat' : 'Fix mistakes' : 'Start'}${icon('arrow', 18)}
         <span class="sr-only"> · ${set.title}</span></button>`}
-  </div>`;
-}
-
-function dayActivity(title, content) {
-  return `<details class="day-activity">
-    <summary><strong>${esc(title)}</strong><span class="task-progress muted"></span>${icon('chevron', 15)}</summary>
-    <div class="day-activity-body">${content}</div>
-  </details>`;
-}
-
-function confirmation(lesson, step, key, label = 'I checked my answer and got it right', disabled = false) {
-  const id = `${lesson.id}-${step}-${key}`;
-  return `<label class="lesson-confirm"><input type="checkbox" data-lesson-check="${id}"${saved.lessonChecks[id] ? ' checked' : ''}${disabled ? ' disabled' : ''}> <span>${label}</span></label>`;
-}
-
-function dayTexts(lesson, step, items, offset = 0) {
-  const listening = step === 'listen';
-  return items.map(({ title, text, questions, answer, speaker }, index) => `<section class="day-exercise">
-    <div class="day-model">${listening ? audioButton(text, `Play “${title}”`, speaker) : `<h3>${esc(title)}</h3><span class="task-progress"></span>`}</div>
-    ${listening ? '' : `<p class="day-reading" lang="it">${esc(text)}</p>`}
-    <p>${esc(questions)}</p>
-    <details class="day-details"><summary>${listening ? 'Transcript and answers' : 'Check answers'}</summary>
-      ${listening ? `<p lang="it">${esc(text)}</p>` : ''}<p>${esc(answer)}</p>
-      ${confirmation(lesson, step, offset + index)}</details>
-  </section>`).join('');
-}
-
-function dayWritingExercises(lesson, items) {
-  return items.map(({ prompt, example, key }) => `<section class="day-exercise">
-      <div class="task-heading"><label for="day-writing-${key}">${esc(prompt)}</label><span class="task-progress"></span></div>
-      <textarea id="day-writing-${key}" data-day-writing="${key}" lang="it" rows="3" maxlength="1200" spellcheck="false">${esc(saved.dayWriting[key])}</textarea>
-      <details class="day-details"><summary>Sample text <kbd class="writing-key">Ctrl+Enter</kbd></summary><p lang="it">${esc(example)}</p>
-        ${confirmation(lesson, 'write', `text-${key}`, 'I checked my writing and fixed any mistakes', !saved.dayWriting[key]?.trim())}</details>
-    </section>`).join('');
+  </div></div>`;
 }
 
 function activityScore(set) {
@@ -457,10 +503,10 @@ function conjugationTable(verbs) {
 
 function renderLessonModels(lesson) {
   return `<p class="day-instruction">${lesson.explain}</p>
-    ${audioShortcutHint()}
-    ${lesson.examples.map(([italian, english, note]) => `<div class="example-row">${audioButton(italian, `Play · ${english}`)}
+    <div class="examples-heading"><h3>Examples</h3><span class="muted"><kbd>F2</kbd> Replay audio</span></div>
+    <div class="examples-grid">${lesson.examples.map(([italian, english, note]) => `<div class="example-row">${audioButton(italian, `Play · ${english}`)}
       <div><strong lang="it">${esc(italian)}</strong><p>${esc(english)}</p></div>
-      ${note ? `<span class="example-note muted">${esc(note)}</span>` : ''}</div>`).join('')}
+      ${note ? `<span class="example-note muted">${esc(note)}</span>` : ''}</div>`).join('')}</div>
     ${lesson.reference ? lessonReference(lesson.reference) : ''}
     ${lesson.conjugations ? conjugationTable(lesson.conjugations) : ''}`;
 }
@@ -485,40 +531,10 @@ function renderLessonTranslation(lesson) {
     </div></div>`;
 }
 
-function renderLessonListening(lesson, { listening, dictation }) {
-  const queue = translationsByLesson.get(lesson.id);
-  return `<p class="muted">Translation complete · ${translationScore(queue)} of ${translationCount(queue)} correct</p>
-    <p class="day-instruction">Listen, answer aloud, then check your answer and mark it if correct.</p>
-    ${audioShortcutHint()}
-    ${listening.map((item, index) => dayActivity(item.title, dayTexts(lesson, 'listen', [item], index))).join('')}
-    <div class="day-section-divider">${renderDayPractice(dictation)}</div>`;
-}
-
-function renderLessonSpeaking(lesson, { speaking }) {
-  return `<p class="day-instruction">Answer aloud, check the example and try again without looking.</p>
-    <p class="muted audio-shortcut-hint"><kbd>Enter</kbd> show example · <kbd>${audioShortcut}</kbd> play answer</p>
-    <ol class="day-prompts day-lesson-prompts">${speaking.map((item, index) => `<li><div class="task-heading"><p>${esc(item.prompt)}</p><span class="task-progress"></span></div>
-      <details class="day-details"><summary>Check the example</summary>
-        ${item.cue ? `<div class="day-model">${audioButton(item.cue, 'Play the other speaker’s line', item.cueSpeaker)}
-          <div><span class="muted">Other speaker</span><p lang="it">${esc(item.cue)}</p></div></div>` : ''}
-        <div class="day-model spoken-answer">${audioButton(item.example, 'Play sample answer', item.speaker)}
-          <div>${item.cue ? '<span class="muted">Your answer</span>' : ''}<p lang="it">${esc(item.example)}</p></div></div>
-        ${confirmation(lesson, 'speak', index, 'I can say it correctly without the example')}</details></li>`).join('')}</ol>
-    <p class="day-practice-note">For extra practice, record yourself speaking for one minute. Listen back and correct one phrase.</p>`;
-}
-
-function renderLessonWriting(lesson, { reading, writing }) {
-  return `<p class="day-instruction">Read each text, answer the question and check your answer. Then write your own text.</p>
-    ${dayActivity('Reading comprehension', dayTexts(lesson, 'read', reading))}
-    ${dayActivity('Writing tasks', dayWritingExercises(lesson, writing))}`;
-}
-
 const lessonSteps = [
-  { id: 'learn', title: 'Explanation and examples', view: renderLessonModels },
+  { id: 'learn', title: 'Explanation', view: renderLessonModels },
   { id: 'translate', title: 'Translation', view: renderLessonTranslation },
-  { id: 'listen', title: 'Listening', view: renderLessonListening },
-  { id: 'speak', title: 'Speaking', view: renderLessonSpeaking },
-  { id: 'write', title: 'Reading and writing', view: renderLessonWriting },
+  { id: 'listen', title: 'Dictation', view: renderLessonDictation },
 ];
 
 function stepsForLesson(lesson) {
@@ -582,29 +598,22 @@ function renderLessonNext(lesson, step) {
   const [destination, nextLabel] = next ? [`${lessonHref(lesson)}/${next.id}`, `Next · ${next.title}`]
     : ['course', 'Back to lessons'];
   const ready = lessonStepReady(lesson, step);
-  const checks = lessonCheckKeys(lesson, step);
-  const checked = checks.filter(key => saved.lessonChecks[key]).length;
-  const { dictation } = lessonCurriculum[lesson.id];
-  const count = saved.previousPractice[`${lesson.id}-${step}`] && ready && checked < checks.length
-    ? 'Step already complete. New exercises are optional.'
-    : checks.length ? `Checked ${checked} of ${checks.length}` : '';
-  const message = step === 'translate' && !ready ? 'Get every phrase right without a hint.'
-    : step === 'listen' && checked === checks.length && !activityPassed(dictation) ? `${count} · dictation still to do` : count;
+  if (!next && !ready) return '';
+  const message = step === 'translate' && !ready ? 'Get every phrase right without a hint.' : '';
   return `${message ? `<span class="muted" role="status">${message}</span>` : ''}
     <button class="button primary" type="button" data-action="finish-step" data-key="${lesson.id}" data-step="${step}" data-next="${destination}"${ready ? '' : ' disabled'}>${nextLabel}${icon('arrow', 18)}</button>`;
 }
 
 function renderIntegratedLesson(lesson, step, exercise = '') {
-  const curriculum = lessonCurriculum[lesson.id];
   const current = reachableLessonStep(lesson, step);
-  return `<div class="lesson-page">${back('course', 'Back to lessons')}
-    ${sectionHeader(lesson.title, `${lessonLabel(lesson.id)} · ${lesson.subtitle}`)}
+  return `<div class="lesson-page${exercise ? ' practising' : ''}">${back('course', 'Back to lessons')}
+    ${sectionHeader(lesson.title, exercise ? '' : `${lessonLabel(lesson.id)} · ${lesson.subtitle}`)}
     <div class="panel lesson-module">
       <nav class="lesson-stages" aria-label="Lesson steps">${renderLessonStages(lesson, current.id)}</nav>
-      <section class="panel day-panel" aria-labelledby="day-step-title" data-lesson-panel="${lesson.id}" data-step="${current.id}">
-        <h2 id="day-step-title" tabindex="-1">${current.title}</h2>
+      <section class="day-panel" aria-labelledby="day-step-title" data-lesson-panel="${lesson.id}" data-step="${current.id}">
+        <h2 id="day-step-title" class="${exercise ? 'sr-only' : ''}" tabindex="-1">${current.id === 'learn' ? 'How it works' : current.title}</h2>
         ${step && current.id !== step && stepsForLesson(lesson).some(item => item.id === step) ? '<p class="day-instruction">Finish the current step first.</p>' : ''}
-        ${exercise || current.view(lesson, curriculum)}
+        ${exercise || current.view(lesson)}
         ${exercise ? '' : `<div class="day-next">${renderLessonNext(lesson, current.id)}</div>`}
       </section>
     </div>
@@ -632,7 +641,7 @@ function renderReviewQueue(items) {
       const label = relativeDate.format(offset, 'day');
       const byLesson = Map.groupBy(scheduled, item => item.lessonId);
       return `<section class="review-date">
-        <h3>${label[0].toUpperCase() + label.slice(1)}</h3>
+        <h3>${label[0].toUpperCase() + label.slice(1)} <span class="review-count">${scheduled.length}</span></h3>
         ${[...byLesson].map(([lessonId, cards]) => `<div class="review-lesson">
           ${courseNumbers.has(lessonId) ? `<h4>${lessonLabel(lessonId)}</h4>` : ''}
           ${cards.map(item => `<div class="list-row">
@@ -652,46 +661,141 @@ function renderReview() {
   const start = saved.sessions.review ? primaryLink('session/review', 'Continue review')
     : items.length ? `<button class="button primary" data-action="start" data-key="review">${ready ? 'Start review' : 'Review now'}${icon('arrow', 18)}</button>`
       : primaryLink('course', 'Back to lessons');
-  return `${sectionHeader('Review', 'Familiar phrases from your lessons.')}
+  return `${sectionHeader('Review')}
     <section class="panel feature-panel"><span class="topic-icon sage">${icon('repeat', 23)}</span>
-      <h2>${ready ? `Ready to review · ${ready}` : laterToday ? 'Next review later today'
+      <div><h2>${ready ? `${ready} ${ready === 1 ? 'phrase' : 'phrases'} ready to review` : laterToday ? 'Next review later today'
         : items.length ? 'All done for today' : 'Nothing to review yet'}</h2>
-      <p>${ready ? 'Practise the phrases you missed in your lessons.' : items.length ? 'You can wait for the next review or practise now.' : 'Phrases you missed or needed a hint for will appear here.'}</p>${start}
+      <p>${ready ? 'Practise the phrases you missed in your lessons.' : items.length ? 'You can wait for the next review or practise now.' : 'Phrases you missed or needed a hint for will appear here.'}</p></div>${start}
     </section>
+    <p class="review-intervals muted">Review intervals in days <strong>${reviewIntervals.join(' → ')}</strong></p>
     ${items.length ? renderReviewQueue(items) : ''}`;
 }
 
+function renderProgressRow({ lesson, checkpoint }) {
+  if (checkpoint) {
+    const title = `${lessonLabel(checkpoint.id)} · ${checkpointTitle(checkpoint)}`;
+    if (!canOpenCheckpoint(saved, checkpoint)) return `<div class="list-row is-locked" role="group" aria-disabled="true">
+      <span>${title}</span><span class="muted">${icon('lock', 15)}</span></div>`;
+    const result = saved.results[checkpoint.id];
+    const status = result ? `${isCheckpointCompleted(saved, checkpoint) ? 'Passed · ' : ''}${checkpointResultStatus(result, checkpoint)}` : 'Not started';
+    return `<a class="list-row" href="#${checkpointHref(checkpoint)}"><span>${title}</span><span class="muted">${status}${icon('chevron', 15)}</span></a>`;
+  }
+  const title = `${lessonLabel(lesson.id)} · ${lesson.title}`;
+  if (isLessonLocked(lesson)) return `<div class="list-row is-locked" role="group" aria-disabled="true">
+    <span>${title}</span><span class="muted">${icon('lock', 15)}</span></div>`;
+  const queue = translationsByLesson.get(lesson.id);
+  const active = queue.map(set => saved.sessions[set.id]).find(Boolean);
+  const status = lessonStatus(lesson) || 'Not started';
+  const solved = active && !queue.every(activityPassed) ? sessionScore(active) : translationScore(queue);
+  const score = active || solved ? ` · ${solved} of ${translationCount(queue)}` : '';
+  return `<a class="list-row" href="#${lessonHref(lesson)}"><span>${title}</span><span class="muted">${status}${score}${icon('chevron', 15)}</span></a>`;
+}
+
+let chartDate = new Date();
+let chartMode = 'daily';
+let progressDate = null;
+
+function studyDuration(ms) {
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return ms && !seconds ? '<1s' : `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}m ${seconds % 60}s` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function renderActivityChart() {
+  const byDay = chartMode === 'daily';
+  const year = chartDate.getFullYear();
+  const month = chartDate.getMonth();
+  const now = new Date();
+  const current = year === now.getFullYear() && (!byDay || month === now.getMonth());
+  const period = byDay ? chartDate.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) : year;
+  const values = studySeries(saved, year, byDay ? month : null);
+  const total = values.reduce((a, b) => a + b, 0);
+  const peak = Math.max(...values);
+  const unit = peak > 3_600_000 ? 3_600_000 : peak > 60_000 || !peak ? 60_000 : 1000;
+  const step = Math.max(1, Math.ceil(peak / unit / 3));
+  const scale = 3 * step * unit;
+  const suffix = unit === 1000 ? 's' : unit === 60_000 ? 'm' : 'h';
+  const months = new Intl.DateTimeFormat('en-GB', { month: 'short' });
+  const bars = values.map((ms, index) => {
+    const date = byDay ? new Date(year, month, index + 1) : new Date(year, index, 1);
+    const highlight = current && (byDay ? now.getDate() === index + 1 : now.getMonth() === index);
+    const label = byDay ? String(index + 1) : months.format(date);
+    const showLabel = !byDay || index % 5 === 0 || index === values.length - 1 && index % 5 >= 3;
+    const detail = `${byDay ? label + ' ' + months.format(date) : label + ' ' + year} · ${studyDuration(ms)}`;
+    return `<div class="activity-bar${highlight ? ' current' : ''}" role="img" aria-label="${esc(detail)}"
+      data-tip="${esc(detail)}" ${ms ? 'tabindex="0"' : ''} style="--bar-height:${100 * ms / scale}%">
+      ${ms ? '<span></span>' : ''}<small aria-hidden="true">${showLabel ? label : ''}</small>
+    </div>`;
+  }).join('');
+  return `<div class="activity-head">
+    <h2>Study activity</h2>
+    <div class="activity-mode" role="group" aria-label="Group study time">
+      <button data-chart="daily" aria-pressed="${byDay}">Daily</button>
+      <button data-chart="monthly" aria-pressed="${!byDay}">Monthly</button>
+    </div>
+  </div>
+  <div class="activity-period">
+    <button data-chart="prev" aria-label="Previous ${byDay ? 'month' : 'year'}">${icon('back', 16)}</button>
+    <strong aria-live="polite">${period}</strong>
+    <button data-chart="next" aria-label="Next ${byDay ? 'month' : 'year'}" ${current ? 'disabled' : ''}>${icon('arrow', 16)}</button>
+    <span>${esc(studyDuration(total))} this ${byDay ? 'month' : 'year'}</span>
+  </div>
+  <div class="activity-plot" role="group" aria-label="Study time in ${period}">
+    ${[3, 2, 1, 0].map(n => `<div aria-hidden="true" class="activity-line" style="bottom:${n * 100 / 3}%"><span>${n ? n * step + suffix : '0'}</span></div>`).join('')}
+    ${bars}
+    ${total ? '' : '<p class="chart-empty">No study time recorded for this period</p>'}
+  </div>`;
+}
+
+function changeChart(action) {
+  if (action === 'daily' || action === 'monthly') {
+    if (chartMode === action) return;
+    chartMode = action;
+    chartDate = new Date();
+  } else {
+    const delta = action === 'prev' ? -1 : 1;
+    chartDate = chartMode === 'daily' ? new Date(chartDate.getFullYear(), chartDate.getMonth() + delta, 1)
+      : new Date(chartDate.getFullYear() + delta, 0, 1);
+  }
+  const panel = main.querySelector('.activity-panel');
+  panel.innerHTML = renderActivityChart();
+  bindKeyTips();
+  (panel.querySelector(`[data-chart="${action}"]:enabled`) ?? panel.querySelector('[data-chart="prev"]')).focus({ preventScroll: true });
+}
+
 function renderProgress() {
-  const done = courseCompletion().filter(Boolean).length;
+  const completion = courseCompletion();
+  const done = completion.filter(Boolean).length;
+  const stats = studyOverview(saved);
   const accuracy = saved.attempts.total ? `${Math.round(saved.attempts.correct / saved.attempts.total * 100)}%` : '—';
-  const hasProgress = saved.attempts.total > 0
+  const hasProgress = stats.total > 0 || saved.attempts.total > 0
     || [saved.sessions, saved.results, saved.review, saved.completedLessonSteps, saved.lessonChecks, saved.dayWriting].some(items => Object.keys(items).length);
   const hasBackup = Boolean(readProgress(backupKey));
   return `${sectionHeader('Your progress')}
     <div class="stats-grid">
-      <div class="panel stat">${icon('book', 21)}<strong>${done} <small>of ${plannedCourseSize}</small></strong><span>Lessons completed</span></div>
-      <div class="panel stat">${icon('check', 21)}<strong>${accuracy}</strong><span>Correct without hints</span></div>
-      <div class="panel stat">${icon('repeat', 21)}<strong>${dueCards().length}</strong><span>Phrases in review</span></div>
+      <div class="panel stat"><span>${icon('book', 18)}Word forms learned</span><strong>${stats.forms.toLocaleString('en-GB')}</strong></div>
+      <div class="panel stat"><span>${icon('clock', 18)}Total study time</span><strong>${esc(studyDuration(stats.total))}</strong></div>
+      <div class="panel stat"><span>${icon('calendar', 18)}Studied today</span><strong>${esc(studyDuration(stats.today))}</strong></div>
+      <div class="panel stat"><span>${icon('flame', 18)}Current streak</span><strong>${stats.streak} <small>${stats.streak === 1 ? 'day' : 'days'}</small></strong></div>
     </div>
-    <section class="panel list-panel"><h2>Available lessons · ${courseItems.length}</h2>${courseItems.map(({ lesson, checkpoint }) => {
-      if (checkpoint) {
-        const title = `${lessonLabel(checkpoint.id)} · ${checkpointTitle(checkpoint)}`;
-        if (!canOpenCheckpoint(saved, checkpoint)) return `<div class="list-row is-locked" role="group" aria-disabled="true">
-          <span>${title}</span><span class="muted">${icon('lock', 15)}</span></div>`;
-        const result = saved.results[checkpoint.id];
-        const status = result ? `${isCheckpointCompleted(saved, checkpoint) ? 'Passed · ' : ''}${checkpointResultStatus(result, checkpoint)}` : 'Not started';
-        return `<a class="list-row" href="#${checkpointHref(checkpoint)}"><span>${title}</span><span class="muted">${status}${icon('chevron', 15)}</span></a>`;
-      }
-      const title = `${lessonLabel(lesson.id)} · ${lesson.title}`;
-      if (isLessonLocked(lesson)) return `<div class="list-row is-locked" role="group" aria-disabled="true">
-        <span>${title}</span><span class="muted">${icon('lock', 15)}</span></div>`;
-      const queue = translationsByLesson.get(lesson.id);
-      const active = queue.map(set => saved.sessions[set.id]).find(Boolean);
-      const status = lessonStatus(lesson) || 'Not started';
-      const solved = active && !queue.every(activityPassed) ? sessionScore(active) : translationScore(queue);
-      const score = active || solved ? ` · ${solved} of ${translationCount(queue)}` : '';
-      return `<a class="list-row" href="#${lessonHref(lesson)}"><span>${title}</span><span class="muted">${status}${score}${icon('chevron', 15)}</span></a>`;
-    }).join('')}</section>
+    <section class="panel activity-panel" aria-label="Study activity">${renderActivityChart()}</section>
+    <details class="stats-help"><summary>How these numbers work</summary>
+      <p>Word forms come from the main Italian answer when you translate or take dictation correctly without help. Vivo and vivi count separately. Repeats and names do not count.</p>
+      <p>Time runs only during lessons and exercises. It pauses when you leave the window or stop interacting for one minute. Earlier versions did not track time.</p>
+      <p>A day counts towards your streak after an answer or one minute of study. Past days use dates from saved results. Your streak stays active until the end of today.</p>
+    </details>
+    <div class="course-totals">
+      <span>${icon('book', 16)}<strong>${done} / ${plannedCourseSize}</strong> lessons complete</span>
+      <span>${icon('check', 16)}<strong>${accuracy}</strong> correct without hints</span>
+      <span>${icon('repeat', 16)}<strong>${dueCards().length}</strong> in review</span>
+    </div>
+    <section class="progress-stages" aria-label="Lesson progress">${courseStageProgress(completion).map(stage => `
+      <details class="panel list-panel"${stage.current ? ' open' : ''}>
+        <summary><span>Stage ${stage.number} · ${esc(stage.title)}</span>
+          <span class="stage-score">${progressTrack(stage)}${stage.done} / ${stage.size}</span>${icon('chevron', 16)}</summary>
+        ${courseItems.slice(stage.first - 1, stage.last).map(renderProgressRow).join('')}
+      </details>`).join('')}</section>
     ${hasProgress || hasBackup ? `<div class="page-actions">
       ${hasProgress ? '<button class="button secondary" type="button" data-action="reset-progress">Start over</button>' : ''}
       ${hasBackup ? '<button class="button text-button" type="button" data-action="restore-progress">Restore previous progress</button>' : ''}
@@ -775,7 +879,7 @@ function renderSession(key, session) {
   const total = activity ? translationCount(activity.queue ?? [activity.set]) : session.ids.length;
   const solved = activity ? sessionScore(session) : session.answers.length;
   const nextLabel = queuedRetry && session.ids[current + 1] === id ? 'Try this phrase again'
-    : !finishedSoon ? 'Next phrase' : activity?.queue ? 'Go to listening' : 'View results';
+    : !finishedSoon ? 'Next phrase' : activity?.queue ? 'Go to dictation' : 'View results';
   const returnHref = activity ? activityHref(activity) : key;
   const response = (() => {
     if (feedback && !testing) {
@@ -890,16 +994,19 @@ function renderResults(key, result) {
   const queuedMisses = testing ? missed.some(({ id }) => saved.review[id]) : activity && missed.length;
   const checkpoint = checkpointsById.get(key);
   const resultLabel = checkpoint ? lessonLabel(checkpoint.id) : archivedCheckpointLabels.get(key);
-  const dictation = result.mode === 'day-dictation';
-  const title = dictation ? 'Dictation complete' : activity ? 'Round complete' : testing ? 'Checkpoint results' : 'Review complete';
+  const dictation = activity?.step === 'listen';
+  const finishedLesson = dictation && lessonCompleted(activity.lesson);
+  const title = finishedLesson ? 'Lesson complete' : dictation ? 'Dictation results'
+    : activity ? 'Round complete' : testing ? 'Checkpoint results' : 'Review complete';
   const after = activity ? activityHref(activity) : testing ? checkpointHref(checkpoint) : keyArea(key);
   const passed = checkpoint ? isCheckpointPassed(result, checkpoint) : testing && !result.timedOut;
   let nextLink = passed ? primaryLink('course', 'Back to lessons')
     : primaryLink(after, testing ? 'Back to checkpoint' : 'Go to review');
-  if (activity) {
-    nextLink = dictation ? primaryLink(after, activityPassed(activity.set) ? 'Go to listening' : 'Fix mistakes')
-      : pendingTranslation(activity.lesson) ? primaryLink(after, 'Continue translation')
-        : primaryLink(`${lessonHref(activity.lesson)}/listen`, 'Go to listening');
+  if (dictation) {
+    nextLink = finishedLesson ? primaryLink('course', 'Back to lessons') : primaryLink(after, 'Fix mistakes');
+  } else if (activity) {
+    nextLink = pendingTranslation(activity.lesson) ? primaryLink(after, 'Continue translation')
+      : primaryLink(`${lessonHref(activity.lesson)}/listen`, 'Go to dictation');
   }
   const content = `<section class="${activity ? 'lesson-result' : 'panel result-panel'}">
       ${activity ? `<h3>${title}</h3>` : `<span class="topic-icon sage">${icon('flag', 23)}</span>`}
@@ -926,6 +1033,7 @@ function renderResults(key, result) {
 }
 
 function render() {
+  if (location.hash === '#progress') pauseClock();
   stopSpeech();
   const route = currentRoute();
   clearInterval(checkpointTimer);
@@ -945,7 +1053,11 @@ function render() {
   if (route.page === 'checkpoint' && checkpoint) view = renderCheckpoint(checkpoint);
   if (route.page === 'lesson' && topic(route.id)) view = renderIntegratedLesson(topic(route.id), route.step);
   if (route.page === 'review') view = renderReview();
-  if (route.page === 'progress') view = renderProgress();
+  if (route.page === 'progress') {
+    if (!progressDate || progressDate !== studyDateKey(Date.now())) chartDate = new Date();
+    progressDate = studyDateKey(Date.now());
+    view = renderProgress();
+  } else progressDate = null;
   const session = route.page === 'session' && sessionFor(route.id);
   if (!view && available && session) view = renderSession(route.id, session);
   if (!view && available && route.page === 'results' && saved.results[route.id]) view = renderResults(route.id, saved.results[route.id]);
@@ -956,7 +1068,7 @@ function render() {
     view = renderIntegratedLesson(activity.lesson, activity.step);
   }
   main.innerHTML = (view ?? renderCourse()) + (!storageAvailable ? '<p class="storage-warning">Your progress will only last until you close this page. The browser blocked storage.</p>' : '');
-  updateTaskIndicators(main);
+  syncClock();
   updateVoiceTitles();
   bindKeyTips();
   const timer = main.querySelector('[data-test-timer]');
@@ -1061,34 +1173,18 @@ function speak(text, button) {
 function shortcutAudio(focus) {
   const selected = focus?.closest(audioControl);
   if (selected) return selected;
-  const speakingTask = focus?.closest('.day-lesson-prompts li');
-  if (speakingTask) return speakingTask.querySelector(`details[open] .spoken-answer ${audioControl}`);
   const group = focus?.closest('.example-row, .day-activity, .translation-card, .result-row');
-  if (group) {
-    const button = group.querySelector(audioControl);
-    return button?.closest('details.day-details:not([open])') ? null : button;
-  }
+  if (group) return group.querySelector(audioControl);
   return main.querySelector(`.translation-card ${audioControl}, .example-row ${audioControl}`);
-}
-
-function taskControl(check) {
-  const group = check.closest('.day-activity');
-  if (group && !group.open) return group.querySelector('summary');
-  const details = check.closest('.day-details');
-  const writing = check.closest('.day-exercise')?.querySelector('textarea');
-  if (writing && (!details.open || check.disabled)) return writing;
-  return details.open ? check : details.querySelector('summary');
 }
 
 function openTask(group) {
   group.open = true;
-  const check = group.querySelector('[data-lesson-check]:not(:checked)') ?? group.querySelector('[data-lesson-check]');
-  const control = check ? taskControl(check) : group.querySelector(audioControl);
-  control?.focus();
+  group.querySelector(audioControl)?.focus();
 }
 
 function moveControl(direction) {
-  const controls = [...main.querySelectorAll('a[href], summary, button:enabled, input:enabled, textarea:enabled')]
+  const controls = [...main.querySelectorAll('a[href], summary, button:enabled, input:enabled')]
     .filter(item => item.getClientRects().length);
   const index = controls.indexOf(document.activeElement);
   const target = index === -1 ? controls[direction > 0 ? 0 : controls.length - 1] : controls[index + direction];
@@ -1125,10 +1221,6 @@ function cycleAccent(field) {
 }
 
 function continueLesson(focus) {
-  if (focus.matches('textarea[data-day-writing]')) {
-    if (focus.value.trim()) openTask(focus.closest('.day-exercise').querySelector('.day-details'));
-    return;
-  }
   if (focus.id === 'answer') return focus.form.requestSubmit();
   const next = main.querySelector('[data-action="finish-step"]:enabled');
   if (next) return next.click();
@@ -1163,8 +1255,6 @@ function bindKeyTips() {
   keyTips.clear();
   document.querySelectorAll('kbd[data-key-tip]').forEach(tip => tip.remove());
   const answering = !!main.querySelector('#answer');
-  const writing = !!main.querySelector('textarea');
-  const inForm = answering || writing;
   const bound = new Set();
   function bind(control, key, alt = answering) {
     if (!control || !key || control.disabled || bound.has(control)) return;
@@ -1184,14 +1274,17 @@ function bindKeyTips() {
     tip.textContent = chord;
     host.append(tip);
   }
-  sidebar.querySelectorAll('.nav-link').forEach((link, i) => bind(link, inForm ? String(i + 1) : 'LRP'[i], inForm));
-  bind(topbar.querySelector('.theme-toggle'), inForm ? '4' : 'T', inForm);
-  topbar.querySelector('.shortcut-toggle kbd').textContent = inForm ? 'Alt+/' : '?';
+  sidebar.querySelectorAll('.nav-link').forEach((link, i) => bind(link, answering ? String(i + 1) : 'LRP'[i], answering));
+  bind(topbar.querySelector('.theme-toggle'), answering ? '4' : 'T', answering);
+  topbar.querySelector('.shortcut-toggle kbd').textContent = answering ? 'Alt+/' : '?';
   if (!answering) {
     for (const link of main.querySelectorAll('.lesson-stages a')) bind(link, link.querySelector('.day-step-number').textContent);
   }
-  bind(main.querySelector('.back-link'), 'B', inForm);
+  bind(main.querySelector('.back-link'), 'B', answering);
   bind(main.querySelector('.lesson-session-actions .back-link'), 'Q');
+  for (const [action, key] of Object.entries({ daily: 'D', monthly: 'M', prev: 'U', next: 'O' })) {
+    bind(main.querySelector(`[data-chart="${action}"]`), key);
+  }
   bind(main.querySelector('.translation-card .audio-button'), audioShortcut, false);
   bind(main.querySelector('a.next-card, [data-action="finish-step"], [data-action="next"], :is(.result-panel,.lesson-result) .primary'), 'N');
   bind(main.querySelector('.day-practice-row :is(a,button), .feature-panel .primary, .focused-page .page-actions .primary'), 'S');
@@ -1203,13 +1296,13 @@ function bindKeyTips() {
   // change any other task's key, even if it contains more audio controls.
   const keys = [...'ADFGHUIOEQVC', ...extraKeys];
   const groups = [
-    '.course-stage > summary, .day-activity > summary, .day-lesson-prompts summary, .example-row button',
-    'a.lesson-card, a.list-row, a.button, summary, textarea, input[data-lesson-check], [data-action="speak"]',
+    '.course-stage > summary, .progress-stages summary, .day-activity > summary, .day-lesson-prompts summary, .example-row button',
+    'a.lesson-card, a.list-row, a.button, summary, [data-action="speak"]',
   ];
   const items = new Set(groups.flatMap(selector => [...main.querySelectorAll(selector)]));
   for (const control of items) {
     const container = control.matches('summary') ? control.parentElement.parentElement : control;
-    if (bound.has(control) || control.disabled || container.closest('details:not([open])')) {
+    if (bound.has(control) || control.disabled || control.closest('[hidden]') || container.closest('details:not([open])')) {
       items.delete(control);
     } else if (previous.has(control)) {
       bind(control, previous.get(control));
@@ -1232,9 +1325,8 @@ function useKeyTip(event, run) {
   if (control?.getClientRects().length && !control.disabled) {
     return run(() => {
       if (control.matches('.nav-link') && sidebar.contains(control)) return openSection(control.hash.slice(1));
-      if (control.matches('summary, textarea, input, [data-action="speak"]')) control.focus();
-      if (control.matches('textarea')) return;
-      if (control.matches('.day-activity:not([open]) > summary, .day-details:not([open]) > summary')) {
+      if (control.matches('summary, [data-action="speak"]')) control.focus();
+      if (control.matches('.day-activity:not([open]) > summary')) {
         return openTask(control.parentElement);
       }
       control.click();
@@ -1286,7 +1378,7 @@ document.addEventListener('click', event => {
 document.addEventListener('keydown', event => {
   if (event.defaultPrevented || event.isComposing || event.metaKey) return;
   const focus = document.activeElement;
-  const editing = focus.matches('input[type="text"], textarea') || focus.isContentEditable;
+  const editing = focus.matches('input[type="text"], input[type="search"]') || focus.isContentEditable;
   const run = action => {
     event.preventDefault();
     if (!event.repeat) action();
@@ -1304,11 +1396,27 @@ document.addEventListener('keydown', event => {
     return useKeyTip(event, run);
   }
   if (event.ctrlKey) {
-    if (event.key === 'Enter' && !event.shiftKey) run(() => continueLesson(focus));
+    if (event.key === 'Enter' && !event.shiftKey && focus.id !== 'lesson-search') run(() => continueLesson(focus));
     return;
   }
   if (event.key === '?' && !editing) return run(() => shortcuts.showModal());
   if (event.shiftKey) return;
+  const search = main.querySelector('#lesson-search');
+  if (search && !editing && (event.key === '/' || event.code === 'Slash')) return run(() => {
+    window.scrollTo(0, 0);
+    search.select();
+  });
+  if (focus === search) {
+    const match = main.querySelector('.course-stage[open]:not([hidden]) a.lesson-card:not([hidden])');
+    if (match && event.key === 'Enter') return run(() => match.click());
+    if (match && event.key === 'ArrowDown') return run(() => match.focus());
+    if (event.key === 'Escape') return run(() => {
+      search.value = '';
+      filterLessons(search);
+      if (!focusNextCard()) main.focus();
+    });
+    return;
+  }
   if (event.key === audioShortcut) {
     const button = shortcutAudio(focus);
     if (button) run(() => {
@@ -1335,12 +1443,7 @@ document.addEventListener('keydown', event => {
   }
   if (event.key !== 'Enter') return;
   if (event.repeat) return event.preventDefault();
-  if (focus.matches('input[data-lesson-check]')) {
-    run(() => {
-      if (!focus.checked) focus.click();
-      exerciseControl()?.focus();
-    });
-  } else if (focus.matches('.day-activity:not([open]) > summary, .day-details:not([open]) > summary')) {
+  if (focus.matches('.day-activity:not([open]) > summary')) {
     run(() => openTask(focus.parentElement));
   }
 });
@@ -1357,54 +1460,22 @@ function exerciseControl() {
   );
   if (control) return control;
 
+  const chart = main.querySelector('.activity-mode [aria-pressed="true"]');
+  if (chart) {
+    const lesson = main.querySelector('details[open] a.list-row');
+    return lesson && lesson.getBoundingClientRect().bottom < window.innerHeight - 16 ? lesson : chart;
+  }
   const panel = main.querySelector('[data-lesson-panel]');
-  if (!panel) return main.querySelector('.feature-panel .primary, .focused-page .page-actions .primary, a.list-row, .course-stage > summary');
+  if (!panel) return main.querySelector('.feature-panel .primary, .focused-page .page-actions .primary, details[open] a.list-row, .course-stage > summary');
   if (panel.dataset.step === 'learn') return panel.querySelector('.example-row button');
   const next = panel.querySelector('[data-action="finish-step"]:enabled');
   if (next) return next;
-  const pending = panel.querySelector('input[data-lesson-check]:not(:checked)');
-  return pending ? taskControl(pending) : panel.querySelector('.day-practice-row :is(a, button)');
+  return panel.querySelector('.day-practice-row :is(a, button)');
 }
-
-function refreshLessonProgress() {
-  renderChrome(currentRoute());
-  const panel = main.querySelector('[data-lesson-panel]');
-  updateTaskIndicators(panel);
-  const footer = panel.querySelector('.day-next');
-  const lesson = topic(panel.dataset.lessonPanel);
-  const { step } = panel.dataset;
-  main.querySelector('.lesson-stages').innerHTML = renderLessonStages(lesson, step);
-  footer.innerHTML = renderLessonNext(lesson, step);
-  bindKeyTips();
-}
-
-main.addEventListener('change', event => {
-  const field = event.target;
-  if (!field.matches('input[data-lesson-check]')) return;
-  const key = field.dataset.lessonCheck;
-  if (field.checked) saved.lessonChecks[key] = true;
-  else delete saved.lessonChecks[key];
-  persist();
-  refreshLessonProgress();
-});
 
 main.addEventListener('input', event => {
   const field = event.target;
-  if (field.matches('textarea[data-day-writing]')) {
-    const { dayWriting } = field.dataset;
-    if (field.value) saved.dayWriting[dayWriting] = field.value;
-    else delete saved.dayWriting[dayWriting];
-    const check = field.closest('.day-exercise').querySelector('input[data-lesson-check]');
-    const wasDisabled = check.disabled;
-    check.disabled = !field.value.trim();
-    if (check.checked) {
-      check.checked = false;
-      delete saved.lessonChecks[check.dataset.lessonCheck];
-      refreshLessonProgress();
-    } else if (wasDisabled !== check.disabled) bindKeyTips();
-    persist();
-    return;
-  }
+  if (field.id === 'lesson-search') return filterLessons(field);
   if (field.id !== 'answer') return;
   const { key } = field.form.dataset;
   const session = sessionFor(key);
@@ -1444,6 +1515,8 @@ function insertAccent(letter) {
 }
 
 main.addEventListener('click', event => {
+  const chartControl = event.target.closest('button[data-chart]');
+  if (chartControl) return changeChart(chartControl.dataset.chart);
   const button = event.target.closest('button[data-action]');
   if (!button) return;
   const { action, key, text, letter } = button.dataset;
@@ -1459,7 +1532,7 @@ main.addEventListener('click', event => {
     const { step, next } = button.dataset;
     const lesson = topic(key);
     if (isLessonLocked(lesson) || reachableLessonStep(lesson, step).id !== step || !lessonStepReady(lesson, step)) return;
-    if (step !== 'translate' && !lessonStepCompleted(lesson, step)) {
+    if (step === 'learn' && !lessonStepCompleted(lesson, step)) {
       (saved.completedLessonSteps[key] ??= {})[step] = true;
       persist();
     }
@@ -1516,11 +1589,17 @@ document.querySelector('.skip-link').addEventListener('click', event => {
 });
 
 function focusNextCard() {
+  const search = main.querySelector('#lesson-search');
+  if (search?.value) {
+    search.value = '';
+    filterLessons(search);
+  }
   const card = main.querySelector('a.lesson-card.next-card');
   if (!card) return false;
   card.closest('.course-stage').open = true;
   card.focus({ preventScroll: true });
-  card.scrollIntoView({ block: 'center', inline: 'nearest' });
+  if (card.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight - 20) window.scrollTo(0, 0);
+  else card.scrollIntoView({ block: 'center', inline: 'nearest' });
   return true;
 }
 
@@ -1540,19 +1619,23 @@ function renderDestination() {
 }
 window.addEventListener('hashchange', renderDestination);
 window.addEventListener('pagehide', () => {
+  pauseClock();
   stopSpeech();
   checkpointSession = null;
   clearInterval(checkpointTimer);
 });
 window.addEventListener('pageshow', event => {
   if (event.persisted) render();
+  resumeClock();
   if (main.querySelector('.course-stages')) requestAnimationFrame(focusNextCard);
 });
 window.addEventListener('storage', event => {
   if (event.key === themeKey || event.key === null) applyTheme(event.newValue);
   if (event.key === storageKey) {
+    activeSince = null;
     saved = load();
     render();
+    resumeClock();
   }
 });
 

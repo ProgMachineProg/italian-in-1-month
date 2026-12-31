@@ -6,8 +6,9 @@ import { allCards, revisedCityIds, skillByCard } from './practice.mjs';
 import {
   addSessionAnswer, canOpenCheckpoint, canOpenLesson, checkpointQuestionTimeLimitMs, checkpointTimeLeft, correctActivityAnswers, courseStageProgress, createState,
   drawCheckpoint, explainAnswer, extendTranslationSession, finishCheckpoint, gradeAnswer, isCheckpointCompleted, italianVoice, legacyDictationKey,
-  lessonCheckKeys, lessonStageIds, migrateReview, migrateStudyState,
+  isLessonCompleted, isLessonStepCompleted, lessonStageIds, migrateReview, migrateStudyState,
   orderReviewCards, recordAttempt, reviewCards, translationSetsForLesson,
+  addStudyTime, studyDateKey, studyOverview, studySeries,
 } from './study.mjs';
 
 const [firstCheckpoint] = courseCheckpoints;
@@ -717,17 +718,12 @@ function completedFirstBlock() {
 
 function completeLessons(ready, group) {
   for (const lesson of group) {
-    const { dictation, writing } = lessonCurriculum[lesson.id];
+    const { dictation } = lessonCurriculum[lesson.id];
     const activities = [...translationSetsForLesson(lesson), dictation];
     for (const { id, cards } of activities) {
       ready.results[id] = { correct: cards.length, answers: cards.map(card => ({ id: card.id, grade: 'correct' })) };
     }
-    ready.completedLessonSteps[lesson.id] = {};
-    for (const step of lessonStageIds(lesson)) {
-      ready.completedLessonSteps[lesson.id][step] = true;
-      for (const key of lessonCheckKeys(lesson, step)) ready.lessonChecks[key] = true;
-    }
-    for (const { key, example } of writing) ready.dayWriting[key] = example;
+    ready.completedLessonSteps[lesson.id] = { learn: true };
   }
 
   return ready;
@@ -748,31 +744,34 @@ test('require 31 out of 36 on time and retain the exact missed phrases', () => {
   }
 });
 
-test('credit earlier completed stages without marking new exercises as answered', () => {
-  const old = completedFirstBlock();
-  delete old.previousPractice;
-  for (const id of ['3', '4']) {
-    for (const step of ['listen', 'speak', 'write']) {
-      const keys = lessonCheckKeys(lessons.find(lesson => lesson.id === id), step);
-      for (const key of keys) {
-        if (!/-(listen-[01]|speak-[012]|read-[01]|write-text-(3-likes|4-orders))$/.test(key)) delete old.lessonChecks[key];
-      }
-    }
-    for (const task of lessonCurriculum[id].writing.slice(1)) delete old.dayWriting[task.key];
+test('every lesson finishes with the dictation, without self-assessment', () => {
+  assert.deepEqual(lessonStageIds(), ['learn', 'translate', 'listen']);
+  for (const lesson of courseLessons) {
+    const state = completeLessons(createState(), [lesson]);
+    const { dictation } = lessonCurriculum[lesson.id];
+    assert.equal(isLessonCompleted(state, lesson), true, lesson.title);
+    assert.equal(isLessonStepCompleted(state, lesson, 'speak'), false);
+    assert.equal(isLessonStepCompleted(state, lesson, 'write'), false);
+    state.completedLessonSteps[lesson.id].listen = true;
+    state.results[dictation.id].answers.pop();
+    assert.equal(isLessonCompleted(state, lesson), false, lesson.title);
   }
+});
+
+test('old checkboxes and writing drafts are preserved but no longer gate a lesson', () => {
+  const old = completedFirstBlock();
+  old.completedLessonSteps['3'].speak = true;
+  old.lessonChecks['3-listen-0'] = true;
+  old.dayWriting['4-orders'] = 'Un caffè.';
+  old.previousPractice = { '3-listen': ['3-listen-0', '3-listen-1'] };
   const migrated = migrateStudyState(structuredClone(old));
   assert.equal(canOpenCheckpoint(migrated, firstCheckpoint), true);
   assert.deepEqual(migrated.dayWriting, old.dayWriting);
   assert.deepEqual(migrated.lessonChecks, old.lessonChecks);
   assert.deepEqual(migrateStudyState(structuredClone(migrated)), migrated);
-  delete migrated.lessonChecks['3-speak-2'];
+  delete migrated.results[lessonCurriculum['1'].dictation.id];
+  assert.equal(canOpenLesson(migrated, firstCheckpoint.lessons[1]), false);
   assert.equal(canOpenCheckpoint(migrated, firstCheckpoint), false);
-
-  delete old.completedLessonSteps['4'].write;
-  const partial = migrateStudyState(old);
-  assert.equal(partial.previousPractice['4-write'], undefined);
-  partial.completedLessonSteps['4'].write = true;
-  assert.equal(canOpenCheckpoint(migrateStudyState(partial), firstCheckpoint), false);
 });
 
 test('open the checkpoint only after all required tasks in the first four lessons', () => {
@@ -790,15 +789,7 @@ test('open the checkpoint only after all required tasks in the first four lesson
     state => { delete state.completedLessonSteps['1']; },
     state => { state.results['day1-intro'].answers[0].grade = 'incorrect'; },
     state => { state.results['lesson-1-dictation'].answers[0].hint = true; },
-    state => { delete state.lessonChecks['1-speak-0']; },
-    state => { delete state.lessonChecks['1-read-0']; },
-    state => { delete state.lessonChecks['3-speak-0']; },
-    state => { delete state.lessonChecks['3-listen-5']; },
-    state => { delete state.lessonChecks['3-speak-5']; },
-    state => { delete state.lessonChecks['4-read-3']; },
-    state => { delete state.dayWriting['4-booking']; },
-    state => { delete state.dayWriting['4-orders']; },
-    state => { state.dayWriting['0'] = '  '; },
+    state => { delete state.results[lessonCurriculum['4'].dictation.id]; },
   ]) {
     const state = structuredClone(ready);
     invalidate(state);
@@ -1077,8 +1068,10 @@ test('repeat the same mistaken phrase through its schedule, even when similar ph
   state.results['lesson-2'] = { answers: [{ id: '2-4' }, { id: '2-6' }] };
   migrateStudyState(state);
   recordAttempt(state, { id: '2-4', grade: 'incorrect' }, now);
-  for (const due of [now, now + day, now + 4 * day, now + 11 * day]) {
+  for (const days of [0, 1, 4, 11, 25, 55]) {
+    const due = now + days * day;
     const [review] = reviewCards(state, due);
+    assert.equal(review.due, due);
     assert.ok(review.ready);
     assert.equal(review.card.id, '2-4');
     recordAttempt(state, { id: review.card.id, grade: 'correct' }, due, { reviewing: true });
@@ -1090,6 +1083,73 @@ test('repeat the same mistaken phrase through its schedule, even when similar ph
     }
   }
   assert.deepEqual(reviewCards(state), []);
+});
+
+test('preserve a scheduled seven-day review and restart after a later miss', () => {
+  const state = createState();
+  const due = 1700000000000;
+  const day = 86400000;
+  recordAttempt(state, { id: '1-1', grade: 'incorrect' }, due - 7 * day);
+  state.review['1-1'] = { stage: 3, due };
+  delete state.study;
+  migrateStudyState(state);
+  assert.deepEqual(state.review['1-1'], { stage: 3, due });
+  const answer = { id: '1-1', grade: 'correct' };
+  recordAttempt(state, answer, due + day, { reviewing: true });
+  migrateStudyState(state);
+  assert.deepEqual(state.review['1-1'], { stage: 4, due: due + 15 * day });
+  recordAttempt(state, { ...answer, hint: true }, due + 15 * day, { reviewing: true });
+  assert.deepEqual(state.review['1-1'], { stage: 0, due: due + 15 * day });
+});
+
+test('count distinct main word forms across unaided lesson translations and dictation', () => {
+  const state = createState();
+  const correct = { grade: 'correct', id: '1-1', input: 'Io mi chiamo Luca.' };
+  recordAttempt(state, correct);
+  recordAttempt(state, { ...correct, id: lessonCurriculum['1'].dictation.cards[0].id });
+  recordAttempt(state, { ...correct, id: '1-2', hint: true });
+  recordAttempt(state, { ...correct, id: '1-2', late: true });
+  recordAttempt(state, { id: '1-2', grade: 'incorrect' });
+  recordAttempt(state, { ...correct, id: '1-2' }, Date.now(), { reviewing: true });
+  recordAttempt(state, { ...correct, id: '1-2' }, Date.now(), { checkpoint: true });
+  assert.equal(studyOverview(state).forms, 2); // mi, chiamo
+  recordAttempt(state, { ...correct, id: lessonCurriculum['1'].dictation.cards[1].id });
+  assert.equal(studyOverview(state).forms, 4); // sono, di
+  recordAttempt(state, { ...correct, id: '1-3' });
+  recordAttempt(state, { ...correct, id: '1-4' });
+  assert.equal(studyOverview(state).forms, 8); // parlo, russo, e, italiano
+});
+
+test('restore dated results and lesson words once without inventing earlier study time', () => {
+  const state = createState();
+  delete state.study;
+  const today = new Date(2026, 2, 30, 12).getTime();
+  const correct = { id: '1-1', grade: 'correct' };
+  state.results['lesson-1'] = { date: new Date(2026, 2, 28, 12).getTime(), answers: [correct] };
+  state.results.review = { date: new Date(2026, 2, 29, 12).getTime(), answers: [{ ...correct, id: '1-2' }] };
+  migrateStudyState(state);
+  assert.deepEqual(studyOverview(state, today), { forms: 2, total: 0, today: 0, streak: 2 });
+  delete state.results['lesson-1'];
+  recordAttempt(state, { id: '1-3', grade: 'incorrect' }, today);
+  assert.equal(studyOverview(migrateStudyState(state), today).streak, 3);
+  assert.equal(studyOverview(state, today).forms, 2);
+  assert.equal(studyOverview(state, new Date(2026, 3, 1)).streak, 0);
+});
+
+test('split activity at local midnight and aggregate daily and monthly totals', () => {
+  const state = createState();
+  const midnight = new Date(2024, 0, 1).getTime();
+  assert.equal(studyDateKey(midnight - 1), '2023-12-31');
+  addStudyTime(state, midnight - 60_000, midnight + 59_000);
+  assert.deepEqual(studyOverview(state, midnight + 59_000), { total: 119_000, today: 59_000, streak: 1, forms: 0 });
+  addStudyTime(state, midnight + 59_000, midnight + 60_000);
+  assert.equal(studyOverview(state, midnight + 60_000).streak, 2);
+  const march = new Date(2024, 2, 1).getTime();
+  addStudyTime(state, march - 10_000, march + 20_000);
+  assert.equal(studySeries(state, 2024, 1).length, 29);
+  assert.equal(studySeries(state, 2024, 1)[28], 10_000);
+  assert.equal(studySeries(state, 2023)[11], 60_000);
+  assert.deepEqual(studySeries(state, 2024).slice(0, 3), [60_000, 10_000, 20_000]);
 });
 
 test('track two wrong phrases on the same rule independently', () => {
