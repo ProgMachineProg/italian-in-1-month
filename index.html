@@ -24,6 +24,50 @@
       </div>
     </div>
     <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
+    <dialog class="panel lesson-dialog" id="leave-checkpoint" aria-labelledby="leave-title">
+      <h2 id="leave-title">Leave checkpoint?</h2>
+      <p>This attempt will be lost. The timer is still running.</p>
+      <form method="dialog" class="page-actions">
+        <button class="button primary" value="stay" autofocus>Keep going <kbd class="key-tip">Esc</kbd></button>
+        <button class="button secondary" value="leave" aria-keyshortcuts="Alt+X">Leave checkpoint <kbd class="key-tip">Alt+X</kbd></button>
+      </form>
+    </dialog>
+    <dialog class="panel lesson-dialog shortcuts" id="shortcuts" aria-labelledby="shortcuts-title">
+      <form method="dialog">
+        <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+        <button class="button secondary" autofocus>Close <kbd>Esc</kbd></button>
+      </form>
+      <p>Press the key shown beside a button. For two letters, press them in order. While typing, use the shortcuts marked with Alt.</p>
+      <div class="shortcut-columns">
+        <section>
+          <h3>Navigation</h3>
+          <dl>
+            <div><dt>Lessons</dt><dd><kbd>Alt + 1</kbd></dd></div>
+            <div><dt>Review</dt><dd><kbd>Alt + 2</kbd></dd></div>
+            <div><dt>Progress</dt><dd><kbd>Alt + 3</kbd></dd></div>
+            <div><dt>Switch theme</dt><dd><kbd>Alt + 4</kbd></dd></div>
+            <div><dt>Next / previous control</dt><dd><kbd>Tab</kbd> <kbd>Shift + Tab</kbd></dd></div>
+            <div><dt>Move between items</dt><dd><kbd>↑</kbd> <kbd>↓</kbd></dd></div>
+            <div><dt>Unlocked lesson steps</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div>
+            <div><dt>Stop audio, close or go back</dt><dd><kbd>Esc</kbd></dd></div>
+          </dl>
+        </section>
+        <section>
+          <h3>Practice</h3>
+          <dl>
+            <div><dt>Open, check or continue</dt><dd><kbd>Enter</kbd></dd></div>
+            <div><dt>Next step or writing sample</dt><dd><kbd>Ctrl + Enter</kbd></dd></div>
+            <div><dt>Toggle a checkbox</dt><dd><kbd>Space</kbd></dd></div>
+            <div><dt>Play / replay audio</dt><dd><kbd>F2</kbd></dd></div>
+            <div><dt>Accent the previous vowel</dt><dd><kbd>F8</kbd></dd></div>
+            <div><dt>Hint / spoken answer</dt><dd><kbd>Alt + H</kbd> <kbd>Alt + O</kbd></dd></div>
+            <div><dt>Show text or skip</dt><dd><kbd>Alt + S</kbd></dd></div>
+            <div><dt>Cancel practice attempt</dt><dd><kbd>Alt + C</kbd></dd></div>
+          </dl>
+        </section>
+      </div>
+      <p>Arrows move the cursor while typing. In writing tasks, Enter starts a new line. The checkpoint timer keeps running.</p>
+    </dialog>
     <noscript>Enable JavaScript and reload the page to start learning.</noscript>
   </body>
 </html>

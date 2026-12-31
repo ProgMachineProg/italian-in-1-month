@@ -46,6 +46,7 @@ const main = document.querySelector('#main');
 const sidebar = document.querySelector('#sidebar');
 const topbar = document.querySelector('#topbar');
 const announcement = document.querySelector('#announcement');
+const shortcuts = document.querySelector('#shortcuts');
 let saved = load();
 let storageAvailable = true;
 const checkpointsById = new Map(courseCheckpoints.map(checkpoint => [checkpoint.id, checkpoint]));
@@ -85,7 +86,9 @@ function applyTheme(theme) {
   const toggle = topbar.querySelector('.theme-toggle');
   if (toggle) {
     toggle.setAttribute('aria-pressed', String(dark));
+    const hint = toggle.querySelector('.key-tip');
     toggle.innerHTML = themeLabel(dark);
+    if (hint) toggle.append(hint);
   }
 }
 
@@ -159,7 +162,7 @@ function currentRoute() {
 }
 
 function navigate(path) {
-  if (location.hash === `#${path}`) render();
+  if (location.hash === `#${path}`) renderDestination();
   else location.hash = path;
 }
 
@@ -212,7 +215,9 @@ function renderChrome(route) {
   topbar.innerHTML = `<div class="breadcrumb"><span class="breadcrumb-root">Italian</span>${icon('chevron', 13)}
     <span>${label}</span>${sub ? `${icon('chevron', 13)}<span>${esc(sub)}</span>` : ''}</div>
     <div class="topbar-actions"><span class="language"><span class="italian-flag" aria-hidden="true"></span>Italian <span class="level">${esc(stage.level)}</span></span>
-      <button class="theme-toggle" type="button" aria-pressed="${dark}">${themeLabel(dark)}</button></div>`;
+      <button class="theme-toggle" type="button" aria-pressed="${dark}">${themeLabel(dark)}</button>
+      <button class="shortcut-toggle" type="button" aria-haspopup="dialog" aria-controls="shortcuts"
+        aria-keyshortcuts="Alt+/" title="Keyboard shortcuts (Alt + /)">Shortcuts <kbd>?</kbd></button></div>`;
 }
 
 function sectionHeader(title, text) {
@@ -388,7 +393,7 @@ function dayWritingExercises(lesson, items) {
   return items.map(({ prompt, example, key }) => `<section class="day-exercise">
       <div class="task-heading"><label for="day-writing-${key}">${esc(prompt)}</label><span class="task-progress"></span></div>
       <textarea id="day-writing-${key}" data-day-writing="${key}" lang="it" rows="3" maxlength="1200" spellcheck="false">${esc(saved.dayWriting[key])}</textarea>
-      <details class="day-details"><summary>Sample text</summary><p lang="it">${esc(example)}</p>
+      <details class="day-details"><summary>Sample text <kbd class="writing-key">Ctrl+Enter</kbd></summary><p lang="it">${esc(example)}</p>
         ${confirmation(lesson, 'write', `text-${key}`, 'I checked my writing and fixed any mistakes', !saved.dayWriting[key]?.trim())}</details>
     </section>`).join('');
 }
@@ -612,8 +617,8 @@ function cancelSessionControl(key) {
       <h2 id="cancel-lesson-title">Cancel this attempt?</h2>
       <p id="cancel-lesson-info">Next time you’ll start from the first phrase. Checked answers still count towards your stats and review queue.</p>
       <form method="dialog" class="page-actions">
-        <button class="button primary" autofocus>Keep going</button>
-        <button class="button secondary" type="button" data-action="cancel-lesson" data-key="${key}">Cancel attempt</button>
+        <button class="button primary" autofocus>Keep going <kbd class="key-tip">Esc</kbd></button>
+        <button class="button secondary" type="button" data-action="cancel-lesson" data-key="${key}" aria-keyshortcuts="Alt+X">Cancel attempt <kbd class="key-tip">Alt+X</kbd></button>
       </form>
     </dialog>`;
 }
@@ -793,10 +798,10 @@ function renderSession(key, session) {
       <label for="answer">${dictation ? 'What did you hear?' : 'Your translation'}</label>
       <input id="answer" name="answer" lang="it" type="text" autocomplete="off" spellcheck="false" maxlength="260" placeholder="${/\d/.test(card.en) || (dictation && activity?.lesson.reference) ? 'Write numbers in Italian words…' : 'Type in Italian…'}" value="${esc(session.draft)}" required aria-describedby="${dictation ? 'dictation-help ' : ''}answer-help">
       <div class="input-tools"><div class="accents" aria-label="Italian letters and apostrophe">${['à', 'è', 'é', 'ì', 'ò', 'ù', '’'].map(letter => `<button type="button" data-action="accent" data-letter="${letter}" aria-label="Insert ${letter}">${letter}</button>`).join('')}</div>
-        <span id="answer-help" class="muted enter-hint"><kbd>Enter</kbd> ${testing ? 'next' : 'check'}</span></div>
+        <span id="answer-help" class="muted enter-hint"><kbd>F8</kbd> accent</span></div>
       ${session.hint ? `<p class="inline-hint" role="status">${icon('bulb', 18)} ${esc(card.hint)}</p>` : ''}
       <div class="translation-actions">
-        <button class="button primary" type="submit">${testing ? (finishedSoon ? 'View results' : 'Next') : 'Check'}${icon('arrow', 18)}</button>
+        <button class="button primary" type="submit">${testing ? (finishedSoon ? 'View results' : 'Next') : 'Check'}${icon('arrow', 18)}<kbd class="key-tip" aria-hidden="true">Enter</kbd></button>
         ${testing ? `<button type="button" class="button text-button" data-action="skip" data-key="${key}">Skip</button>`
           : dictation ? `<button type="button" class="button secondary" data-action="skip" data-key="${key}">Show text</button>`
             : `${card.hint && !session.hint ? `<button type="button" class="button secondary" data-action="hint" data-key="${key}">${icon('bulb', 17)}Hint</button>` : ''}
@@ -818,7 +823,7 @@ function renderSession(key, session) {
       ${card && !dictation ? `<div class="translation-direction">English ${icon('arrow', 15)} Italian</div>` : ''}
       <h2>${card ? esc(card.en) : 'Answer saved'}</h2>
       ${dictation && card && !feedback ? `<div class="page-actions">${audioButton(card.answers[0], 'Play dictation')}
-        <span id="dictation-help" class="muted"><kbd>${audioShortcut}</kbd> play</span></div>` : ''}
+        <span id="dictation-help" class="sr-only">${audioShortcut} to play</span></div>` : ''}
       ${response}</section>`;
   return activity ? renderIntegratedLesson(activity.lesson, activity.step, exercise)
     : `<div class="focused-page session-page">${exercise}</div>`;
@@ -953,6 +958,7 @@ function render() {
   main.innerHTML = (view ?? renderCourse()) + (!storageAvailable ? '<p class="storage-warning">Your progress will only last until you close this page. The browser blocked storage.</p>' : '');
   updateTaskIndicators(main);
   updateVoiceTitles();
+  bindKeyTips();
   const timer = main.querySelector('[data-test-timer]');
   if (timer && checkpointSession) {
     const session = checkpointSession;
@@ -1065,26 +1071,299 @@ function shortcutAudio(focus) {
   return main.querySelector(`.translation-card ${audioControl}, .example-row ${audioControl}`);
 }
 
-document.addEventListener('keydown', event => {
-  if (event.key !== audioShortcut || event.defaultPrevented || event.isComposing ||
-    event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || main.querySelector('dialog[open]')) return;
+function taskControl(check) {
+  const group = check.closest('.day-activity');
+  if (group && !group.open) return group.querySelector('summary');
+  const details = check.closest('.day-details');
+  const writing = check.closest('.day-exercise')?.querySelector('textarea');
+  if (writing && (!details.open || check.disabled)) return writing;
+  return details.open ? check : details.querySelector('summary');
+}
 
-  const button = shortcutAudio(document.activeElement);
-  if (!button) return;
+function openTask(group) {
+  group.open = true;
+  const check = group.querySelector('[data-lesson-check]:not(:checked)') ?? group.querySelector('[data-lesson-check]');
+  const control = check ? taskControl(check) : group.querySelector(audioControl);
+  control?.focus();
+}
+
+function moveControl(direction) {
+  const controls = [...main.querySelectorAll('a[href], summary, button:enabled, input:enabled, textarea:enabled')]
+    .filter(item => item.getClientRects().length);
+  const index = controls.indexOf(document.activeElement);
+  const target = index === -1 ? controls[direction > 0 ? 0 : controls.length - 1] : controls[index + direction];
+  target?.focus();
+}
+
+function changeStep(direction) {
+  const current = main.querySelector('.lesson-stages [aria-current="step"]')?.closest('li');
+  const target = direction > 0 ? current?.nextElementSibling : current?.previousElementSibling;
+  target?.querySelector('a[href]')?.click();
+}
+
+function goBack(focus) {
+  if (playback) return stopSpeech();
+  const details = focus.closest('details[open]');
+  if (details) {
+    details.open = false;
+    details.querySelector('summary').focus();
+    return;
+  }
+  const backLink = main.querySelector('.lesson-session-actions .back-link') ?? main.querySelector('.back-link');
+  if (backLink) backLink.click();
+  else if (!focusNextCard()) navigate('course');
+}
+
+function cycleAccent(field) {
+  const at = field.selectionStart;
+  if (!at || at !== field.selectionEnd) return;
+  const letter = field.value[at - 1];
+  const next = { a: 'à', à: 'a', e: 'è', è: 'é', é: 'e', i: 'ì', ì: 'i', o: 'ò', ò: 'o', u: 'ù', ù: 'u' }[letter.toLowerCase()];
+  if (!next) return;
+  field.setRangeText(letter === letter.toLowerCase() ? next : next.toUpperCase(), at - 1, at, 'end');
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function continueLesson(focus) {
+  if (focus.matches('textarea[data-day-writing]')) {
+    if (focus.value.trim()) openTask(focus.closest('.day-exercise').querySelector('.day-details'));
+    return;
+  }
+  if (focus.id === 'answer') return focus.form.requestSubmit();
+  const next = main.querySelector('[data-action="finish-step"]:enabled');
+  if (next) return next.click();
+  const control = exerciseControl();
+  if (control?.matches('button, a')) control.click();
+  else control?.focus();
+}
+
+// Keep each badge and its actual action together. Reserve prefixes for long
+// lists so that a one-letter command never has to wait for a second key.
+const keyTips = new Map();
+const prefixes = 'JKWXYZ';
+const extraKeys = [...prefixes].flatMap(first => [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(last => first + last));
+let prefix = '';
+let prefixTimer;
+
+function clearPrefix() {
+  clearTimeout(prefixTimer);
+  prefix = '';
+  main.querySelectorAll('.key-tip.pending').forEach(tip => tip.classList.remove('pending'));
+}
+
+function bindKeyTips() {
+  clearPrefix();
+  const previous = new Map();
+  for (const [key, control] of keyTips) {
+    if (!control.isConnected) continue;
+    previous.set(control, key);
+    control.removeAttribute('aria-keyshortcuts');
+    if (control.matches(audioControl)) control.setAttribute('aria-keyshortcuts', audioShortcut);
+  }
+  keyTips.clear();
+  document.querySelectorAll('kbd[data-key-tip]').forEach(tip => tip.remove());
+  const answering = !!main.querySelector('#answer');
+  const writing = !!main.querySelector('textarea');
+  const inForm = answering || writing;
+  const bound = new Set();
+  function bind(control, key, alt = answering) {
+    if (!control || !key || control.disabled || bound.has(control)) return;
+    const chord = alt ? 'Alt+' + key : key;
+    if (keyTips.has(chord)) return;
+    keyTips.set(chord, control);
+    bound.add(control);
+    if (key.length === 1) {
+      control.setAttribute('aria-keyshortcuts', control.matches(audioControl) ? audioShortcut + ' ' + chord : chord);
+    }
+    if (control.closest('.lesson-stages')) return; // The step number is already visible.
+    const host = control.labels?.[0] ?? control;
+    const tip = document.createElement('kbd');
+    tip.setAttribute('aria-hidden', 'true');
+    tip.dataset.keyTip = chord;
+    tip.className = 'key-tip';
+    tip.textContent = chord;
+    host.append(tip);
+  }
+  sidebar.querySelectorAll('.nav-link').forEach((link, i) => bind(link, inForm ? String(i + 1) : 'LRP'[i], inForm));
+  bind(topbar.querySelector('.theme-toggle'), inForm ? '4' : 'T', inForm);
+  topbar.querySelector('.shortcut-toggle kbd').textContent = inForm ? 'Alt+/' : '?';
+  if (!answering) {
+    for (const link of main.querySelectorAll('.lesson-stages a')) bind(link, link.querySelector('.day-step-number').textContent);
+  }
+  bind(main.querySelector('.back-link'), 'B', inForm);
+  bind(main.querySelector('.lesson-session-actions .back-link'), 'Q');
+  bind(main.querySelector('.translation-card .audio-button'), audioShortcut, false);
+  bind(main.querySelector('a.next-card, [data-action="finish-step"], [data-action="next"], :is(.result-panel,.lesson-result) .primary'), 'N');
+  bind(main.querySelector('.day-practice-row :is(a,button), .feature-panel .primary, .focused-page .page-actions .primary'), 'S');
+  for (const [action, key] of Object.entries({
+    'ask-cancel-lesson': 'C', hint: 'H', oral: 'O', skip: 'S', 'oral-correct': 'G', 'oral-retry': 'A',
+  })) bind(main.querySelector(`[data-action="${action}"]`), key);
+
+  // Assign the main task headings first. Opening a disclosure must not
+  // change any other task's key, even if it contains more audio controls.
+  const keys = [...'ADFGHUIOEQVC', ...extraKeys];
+  const groups = [
+    '.course-stage > summary, .day-activity > summary, .day-lesson-prompts summary, .example-row button',
+    'a.lesson-card, a.list-row, a.button, summary, textarea, input[data-lesson-check], [data-action="speak"]',
+  ];
+  const items = new Set(groups.flatMap(selector => [...main.querySelectorAll(selector)]));
+  for (const control of items) {
+    const container = control.matches('summary') ? control.parentElement.parentElement : control;
+    if (bound.has(control) || control.disabled || container.closest('details:not([open])')) {
+      items.delete(control);
+    } else if (previous.has(control)) {
+      bind(control, previous.get(control));
+    }
+  }
+  const available = keys.filter(key => !keyTips.has(key));
+  for (const control of items) {
+    if (!bound.has(control)) bind(control, available.shift());
+  }
+}
+
+function useKeyTip(event, run) {
+  const letter = /^[a-z]$/i.test(event.key) ? event.key.toUpperCase()
+    : /^(Key[A-Z]|Digit[0-9])$/.test(event.code) && event.code.at(-1);
+  const first = prefix;
+  if (first) clearPrefix();
+  if (!letter) return;
+  const key = (event.altKey ? 'Alt+' : '') + first + letter;
+  const control = keyTips.get(key);
+  if (control?.getClientRects().length && !control.disabled) {
+    return run(() => {
+      if (control.matches('.nav-link') && sidebar.contains(control)) return openSection(control.hash.slice(1));
+      if (control.matches('summary, textarea, input, [data-action="speak"]')) control.focus();
+      if (control.matches('textarea')) return;
+      if (control.matches('.day-activity:not([open]) > summary, .day-details:not([open]) > summary')) {
+        return openTask(control.parentElement);
+      }
+      control.click();
+    });
+  }
+  if (first || event.altKey || !prefixes.includes(letter)) return;
+  const tips = [...main.querySelectorAll(`[data-key-tip^="${letter}"]`)].filter(tip => tip.getClientRects().length);
+  if (tips.length) run(() => {
+    prefix = letter;
+    tips.forEach(tip => tip.classList.add('pending'));
+    prefixTimer = setTimeout(clearPrefix, 2000);
+  });
+}
+
+const shortcutActions = {
+  Digit1: () => openSection('course'),
+  Digit2: () => openSection('review'),
+  Digit3: () => openSection('progress'),
+  Digit4: () => topbar.querySelector('.theme-toggle').click(),
+  Slash: () => shortcuts.showModal(),
+  KeyH: () => main.querySelector('[data-action="hint"]')?.click(),
+  KeyO: () => main.querySelector('[data-action="oral"]')?.click(),
+  KeyS: () => main.querySelector('[data-action="skip"]')?.click(),
+  KeyC: () => main.querySelector('[data-action="ask-cancel-lesson"]')?.click(),
+};
+
+function openSection(section) {
+  if (location.hash === `#${section}`) {
+    if (!focusNextCard()) exerciseControl()?.focus();
+    return;
+  }
+  sidebar.querySelector(`.nav-link[href="#${section}"]`).click();
+}
+
+// A checkpoint is the only exercise that cannot be resumed after leaving.
+document.addEventListener('click', event => {
+  if (!checkpointSession || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const link = event.target.closest('a[href^="#"]');
+  if (!link || link.hash === '#main' || link.hash === location.hash) return;
   event.preventDefault();
-  if (event.repeat) return;
+  const dialog = document.querySelector('#leave-checkpoint');
+  dialog.onclose = () => {
+    if (dialog.returnValue === 'leave') navigate(link.hash.slice(1));
+  };
+  dialog.returnValue = '';
+  dialog.showModal();
+});
 
-  const listeningTask = button.closest('details.day-activity');
-  if (listeningTask) listeningTask.open = true;
-  speak(button.dataset.text, button);
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented || event.isComposing || event.metaKey) return;
+  const focus = document.activeElement;
+  const editing = focus.matches('input[type="text"], textarea') || focus.isContentEditable;
+  const run = action => {
+    event.preventDefault();
+    if (!event.repeat) action();
+  };
+  const dialog = document.querySelector('dialog[open]');
+  if (dialog) {
+    const confirm = dialog.querySelector('[aria-keyshortcuts="Alt+X"]');
+    if (confirm && event.altKey && !event.ctrlKey && !event.shiftKey && event.code === 'KeyX') run(() => confirm.click());
+    return;
+  }
+  if (event.altKey) {
+    if (event.ctrlKey || event.shiftKey) return;
+    const action = shortcutActions[event.code];
+    if (action) return run(action);
+    return useKeyTip(event, run);
+  }
+  if (event.ctrlKey) {
+    if (event.key === 'Enter' && !event.shiftKey) run(() => continueLesson(focus));
+    return;
+  }
+  if (event.key === '?' && !editing) return run(() => shortcuts.showModal());
+  if (event.shiftKey) return;
+  if (event.key === audioShortcut) {
+    const button = shortcutAudio(focus);
+    if (button) run(() => {
+      const group = button.closest('details.day-activity');
+      if (group && !group.open) openTask(group);
+      speak(button.dataset.text, button);
+    });
+    return;
+  }
+  if (event.key === 'Escape') return run(() => prefix ? clearPrefix() : goBack(focus));
+  if (editing) {
+    if (event.key === 'F8') run(() => cycleAccent(focus));
+    return;
+  }
+  if (!event.repeat) useKeyTip(event, run);
+  if (event.defaultPrevented) return;
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    return moveControl(event.key === 'ArrowDown' ? 1 : -1);
+  }
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    if (main.querySelector('.lesson-stages')) run(() => changeStep(event.key === 'ArrowRight' ? 1 : -1));
+    return;
+  }
+  if (event.key !== 'Enter') return;
+  if (event.repeat) return event.preventDefault();
+  if (focus.matches('input[data-lesson-check]')) {
+    run(() => {
+      if (!focus.checked) focus.click();
+      exerciseControl()?.focus();
+    });
+  } else if (focus.matches('.day-activity:not([open]) > summary, .day-details:not([open]) > summary')) {
+    run(() => openTask(focus.parentElement));
+  }
 });
 
 main.addEventListener('toggle', event => {
   if (playback && !event.target.open && event.target.contains(playback.button)) stopSpeech();
+  if (event.target.matches('details')) bindKeyTips();
 }, true);
 
 function exerciseControl() {
-  return main.querySelector('.translation-card :is(#answer, [data-action="next"], [data-action="oral-correct"])');
+  const control = main.querySelector(
+    '.translation-card :is(#answer, [data-action="next"], [data-action="oral-correct"]), ' +
+    ':is(.lesson-result, .result-panel) .page-actions .primary'
+  );
+  if (control) return control;
+
+  const panel = main.querySelector('[data-lesson-panel]');
+  if (!panel) return main.querySelector('.feature-panel .primary, .focused-page .page-actions .primary, a.list-row, .course-stage > summary');
+  if (panel.dataset.step === 'learn') return panel.querySelector('.example-row button');
+  const next = panel.querySelector('[data-action="finish-step"]:enabled');
+  if (next) return next;
+  const pending = panel.querySelector('input[data-lesson-check]:not(:checked)');
+  return pending ? taskControl(pending) : panel.querySelector('.day-practice-row :is(a, button)');
 }
 
 function refreshLessonProgress() {
@@ -1096,6 +1375,7 @@ function refreshLessonProgress() {
   const { step } = panel.dataset;
   main.querySelector('.lesson-stages').innerHTML = renderLessonStages(lesson, step);
   footer.innerHTML = renderLessonNext(lesson, step);
+  bindKeyTips();
 }
 
 main.addEventListener('change', event => {
@@ -1115,12 +1395,13 @@ main.addEventListener('input', event => {
     if (field.value) saved.dayWriting[dayWriting] = field.value;
     else delete saved.dayWriting[dayWriting];
     const check = field.closest('.day-exercise').querySelector('input[data-lesson-check]');
+    const wasDisabled = check.disabled;
     check.disabled = !field.value.trim();
     if (check.checked) {
       check.checked = false;
       delete saved.lessonChecks[check.dataset.lessonCheck];
       refreshLessonProgress();
-    }
+    } else if (wasDisabled !== check.disabled) bindKeyTips();
     persist();
     return;
   }
@@ -1220,6 +1501,7 @@ main.addEventListener('click', event => {
 });
 
 topbar.addEventListener('click', event => {
+  if (event.target.closest('.shortcut-toggle')) return shortcuts.showModal();
   if (!event.target.closest('.theme-toggle')) return;
   const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
   applyTheme(theme);
@@ -1248,14 +1530,15 @@ sidebar.addEventListener('click', event => {
   if (event.target.closest('a[href="#course"]') && focusNextCard()) event.preventDefault();
 });
 
-window.addEventListener('hashchange', () => {
+function renderDestination() {
   render();
   if (focusNextCard()) return;
   window.scrollTo(0, 0);
   const control = exerciseControl();
   if (control) control.focus();
   else (main.querySelector('#day-step-title') ?? main).focus({ preventScroll: true });
-});
+}
+window.addEventListener('hashchange', renderDestination);
 window.addEventListener('pagehide', () => {
   stopSpeech();
   checkpointSession = null;

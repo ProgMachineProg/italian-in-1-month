@@ -36,11 +36,30 @@ Open [http://127.0.0.1:4174](http://127.0.0.1:4174/) in a desktop browser. Press
 
 **Review** brings back the exact phrases you missed. In translation and dictation, mistakes and hints also send the phrase to the end of the current queue. Fixing it in the lesson keeps it on today's review list. Correct answers in scheduled review move it forward by 1, 3 and 7 days in sequence.
 
+### Keyboard shortcuts
+
+Press the key shown on a button to use it. **L**, **R** and **P** open Lessons, Review and Progress. **N** opens the next available lesson or moves forward, **S** starts practice and **B** goes back. The numbered keys open unlocked lesson steps. Press two-letter labels in sequence (for example, **J** then **A**). Letter and number shortcuts are suspended while typing. Use the displayed **Alt** combinations there.
+
+Open **Shortcuts** in the top bar with **Alt + /**, even while typing. You can also press **?** outside text fields.
+
 | Key | Action |
 | --- | --- |
+| Alt + 1 / 2 / 3 | Open Lessons, Review or Progress |
+| Alt + 4 | Switch theme |
 | Tab / Shift+Tab | Move between controls |
+| ↑ / ↓ | Move between items outside text fields |
+| ← / → | Switch between unlocked lesson steps outside text fields |
+| Enter | Open a task, submit an answer or continue. On a checkbox, confirm the task and move on |
+| Space | Check or uncheck a box without moving on |
+| Ctrl + Enter | Advance when the step is ready. In a writing task, show the sample after typing your response |
 | F2 | Play the selected audio or repeat a dictation prompt |
-| Enter | Submit an answer or continue after feedback |
+| F8 | Cycle the accent on the vowel before the cursor, for example e → è → é → e |
+| Alt + H / O | Request a hint or check a spoken answer when available |
+| Alt + S | Reveal the dictation text or skip a checkpoint question. This counts as a miss |
+| Alt + C | Open the cancel attempt dialog for translation or dictation |
+| Esc | Stop playback, close an open panel or go back |
+
+In writing tasks, **Enter** starts a new line. The checkpoint timer keeps running while a dialog is open.
 
 ### Audio and saved progress
 
