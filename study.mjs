@@ -7,7 +7,31 @@ export const reviewIntervals = [1, 3, 7, 14, 30];
 const reviewScheduleVersion = 2;
 export const legacyDictationKey = 'day1-dictation';
 export const checkpointQuestionTimeLimitMs = 15 * 1000;
-export const checkpointPassScore = 31;
+export const standardPassScore = 31;
+const formats = new Map(courseCheckpoints.map(test => [test.id, test.format]));
+const expandedCheckpoints = courseCheckpoints.filter(checkpoint => checkpoint.format);
+
+export function checkpointScores(result, checkpoint) {
+  if (!checkpoint?.format || !result?.answers) return null;
+  const { translations } = checkpoint.format;
+  if (result.answers.length === translations) return [result.answers.filter(isUnaided).length];
+  if (result.answers.length !== checkpointSize(checkpoint)) return null;
+  return [result.answers.slice(0, translations), result.answers.slice(translations)]
+    .map(part => part.filter(isUnaided).length);
+}
+
+export function canOpenCheckpointDictation(format, attempt) {
+  if (!format || !attempt?.answers || attempt.timedOut) return false;
+  const { translations, passPerPart } = format;
+  if (attempt.answers.length < translations) return false;
+  const first = attempt.answers.slice(0, translations);
+  return first.every(answer => !dictationSources.has(answer.id)) && first.filter(isUnaided).length >= passPerPart;
+}
+
+export function checkpointLimitMs(key) {
+  const format = formats.get(key);
+  return format ? format.seconds * 1000 : checkpointQuestionTimeLimitMs;
+}
 
 // Web Speech usually exposes a voice name and language, but no gender field.
 function voiceRole(voice) {
@@ -29,7 +53,7 @@ export function createState() {
   return {
     sessions: {}, results: {}, review: {}, reviewScheduleVersion, practicedLessonCards: {},
     completedLessonSteps: {}, lessonChecks: {}, dayWriting: {},
-    study: { days: {}, learned: {} },
+    study: { days: {}, learned: {} }, expandedBlocks: expandedCheckpoints.length,
     attempts: { total: 0, correct: 0 },
   };
 }
@@ -40,6 +64,7 @@ function normalize(answer, cityWords = []) {
     .replace(/\s*'\s*/g, "'")
     .replace(/\bvent'anni\b/g, 'venti anni')
     .replace(/\btrent'anni\b/g, 'trenta anni')
+    .replace(/\bquarant'anni\b/g, 'quaranta anni')
     .replace(/[^\p{L}\p{N}'\s]/gu, ' ')
     .trim().replace(/\s+/g, ' ');
   if (!cityWords.length) return normalized;
@@ -242,13 +267,44 @@ function shuffle(cards, random) {
   return cards;
 }
 
+export function dictationOrder(lesson, cards, random = Math.random) {
+  return lesson.shuffleDictation ? shuffle([...cards], random) : cards;
+}
+
 export function checkpointSize(checkpoint) {
+  if (checkpoint.format) return checkpoint.format.translations + checkpoint.format.dictations;
   return checkpoint.lessons.length * checkpointPhrasesPerLesson;
+}
+
+// Split the four lessons 13/13/12/12, then reverse the quotas for dictation.
+// Each lesson supplies 25 distinct phrases across both halves.
+function drawMixedCheckpoint(checkpoint, pools, previousIds, random) {
+  const order = shuffle(pools.map((_, index) => index), random);
+  const { translations, dictations } = checkpoint.format;
+  const previous = new Set(previousIds.map(id => dictationSources.get(id) ?? id));
+  const parts = [[], []];
+  for (const [rank, index] of order.entries()) {
+    const count = (size, position) => Math.floor(size / pools.length) + Number(position < size % pools.length);
+    const first = count(translations, rank);
+    const second = count(dictations, pools.length - rank - 1);
+    const pool = pools[index];
+    const selected = pool.slice(0, first + second);
+    if (selected.every(card => previous.has(card.id))) {
+      const fresh = pool.find(card => !previous.has(card.id));
+      if (fresh) selected[selected.length - 1] = fresh;
+    }
+    const { dictation } = lessonCurriculum[checkpoint.lessons[index].id];
+    const bySource = new Map(dictation.cards.map(card => [card.sourceId, card]));
+    parts[0].push(...selected.slice(0, first));
+    parts[1].push(...selected.slice(first).map(card => bySource.get(card.id)));
+  }
+  return parts.flatMap(cards => shuffle(cards, random));
 }
 
 export function drawCheckpoint(checkpoint, previousIds = [], random = Math.random) {
   const previous = new Set(previousIds);
   const pools = checkpoint.lessons.map(lesson => shuffle(translationSetsForLesson(lesson).flatMap(set => set.cards), random));
+  if (checkpoint.format) return drawMixedCheckpoint(checkpoint, pools, previousIds, random);
   const cards = pools.flatMap(pool => pool.slice(0, checkpointPhrasesPerLesson));
   if (cards.every(card => previous.has(card.id))) {
     const index = pools.findIndex(pool => pool.length > checkpointPhrasesPerLesson);
@@ -259,13 +315,19 @@ export function drawCheckpoint(checkpoint, previousIds = [], random = Math.rando
 
 export function checkpointTimeLeft(session, now) {
   const elapsed = Math.max(0, now - session.questionStartedAt);
-  return checkpointQuestionTimeLimitMs - elapsed;
+  return checkpointLimitMs(session.key) - elapsed;
 }
 
 export function finishCheckpoint(state, session, now) {
   const { answers } = session;
-  const total = session.ids.length;
-  if (answers.length !== total) return false;
+  const total = answers.length;
+  const format = formats.get(session.key);
+  if (format) {
+    const expected = canOpenCheckpointDictation(format, session) ? session.ids.length : format.translations;
+    if (total !== expected || session.ids.length !== format.translations + format.dictations ||
+        new Set(session.ids.map(id => dictationSources.get(id) ?? id)).size !== session.ids.length ||
+        answers.some(({ id }, i) => id !== session.ids[i] || dictationSources.has(id) !== (i >= format.translations))) return false;
+  } else if (total !== session.ids.length) return false;
 
   for (const attempt of answers) recordAttempt(state, attempt, now, { checkpoint: true });
   state.results[session.key] = {
@@ -284,6 +346,17 @@ export function isActivityPassed(state, set) {
   return correctActivityAnswers(set, state.results[set.id]).length === set.cards.length;
 }
 
+// A translation session can span both sets. Repairs also carry answers from
+// the last result. Count each current card once, even during a retry.
+export function activityProgress(state, sets) {
+  const cards = sets.flatMap(set => set.cards);
+  const answers = sets.flatMap(({ id }) => {
+    const session = state.sessions[id];
+    return [...(state.results[id]?.answers ?? []), ...(session?.credited ?? []), ...(session?.answers ?? [])];
+  });
+  return { solved: correctActivityAnswers({ cards }, { answers }).length, total: cards.length };
+}
+
 export function isLessonStepReady(state, lesson, step) {
   if (step === 'translate') return translationSetsForLesson(lesson).every(set => isActivityPassed(state, set));
   if (step === 'listen') return isActivityPassed(state, lessonCurriculum[lesson.id].dictation);
@@ -299,22 +372,48 @@ export function isLessonCompleted(state, lesson) {
   return lessonStageIds(lesson).every(step => isLessonStepCompleted(state, lesson, step));
 }
 
+// An old pass preserves access only. It cannot complete the expanded syllabus.
+function preservesLessonAccess(state, lesson) {
+  if (!isLessonStepCompleted(state, lesson, 'learn')) return false;
+  const { dictation } = lessonCurriculum[lesson.id];
+  return [...translationSetsForLesson(lesson), dictation].every(set => {
+    if (!state.results[set.id]?.passedBeforeExpansion) return isActivityPassed(state, set);
+    const original = set.cards.filter(card => {
+      const source = set === dictation ? allCards.get(card.sourceId) : card;
+      return source && !source.expanded;
+    });
+    return original.length > 0 && isActivityPassed(state, { id: set.id, cards: original });
+  });
+}
+
+function preservesCheckpointAccess(result, checkpoint) {
+  if (checkpoint.format && result?.passedBeforeExpansion && result.answers?.length === 36) {
+    return !result.timedOut && result.correct >= standardPassScore && result.answers.filter(isUnaided).length >= standardPassScore;
+  }
+  return isCheckpointPassed(result, checkpoint);
+}
+
 export function canOpenLesson(state, lesson) {
   for (const item of courseItems) {
     if (item.lesson === lesson) return true;
-    if (item.lesson ? !isLessonCompleted(state, item.lesson)
-      : !isCheckpointPassed(state.results[item.checkpoint.id], item.checkpoint)) return false;
+    if (item.lesson ? !preservesLessonAccess(state, item.lesson)
+      : !preservesCheckpointAccess(state.results[item.checkpoint.id], item.checkpoint)) return false;
   }
   return false;
 }
 
 export function canOpenCheckpoint(state, checkpoint) {
-  return canOpenLesson(state, checkpoint.lessons[0]) && checkpoint.lessons.every(lesson => isLessonCompleted(state, lesson));
+  return canOpenLesson(state, checkpoint.lessons[0]) && checkpoint.lessons.every(lesson => preservesLessonAccess(state, lesson));
 }
 
 export function isCheckpointPassed(result, checkpoint) {
   const total = checkpointSize(checkpoint);
-  return Boolean(result && !result.timedOut && result.answers?.length === total && result.correct >= checkpointPassScore);
+  if (!result || result.timedOut) return false;
+  if (checkpoint.format) {
+    const scores = checkpointScores(result, checkpoint);
+    return scores?.length === 2 && scores.every(score => score >= checkpoint.format.passPerPart);
+  }
+  return result.answers?.length === total && result.correct >= standardPassScore;
 }
 
 export function isCheckpointCompleted(state, checkpoint) {
@@ -345,14 +444,14 @@ for (const { id, sourceId } of archivedCheckpointGroups.flat()) {
   const lessonId = reviewLessonsByCard.get(sourceId);
   if (lessonId) reviewLessonsByCard.set(id, lessonId);
 }
-const dictationSources = new Map(courseActivities.filter(({ mode }) => mode === 'day-dictation').flatMap(({ cards }) =>
+export const dictationSources = new Map(courseActivities.filter(({ mode }) => mode === 'day-dictation').flatMap(({ cards }) =>
   cards.map(({ id, sourceId }) => [id, sourceId])));
 
 // Count only the canonical Italian wording. An accepted synonym, a repeat
 // or the corresponding dictation card must not inflate the vocabulary.
 const properNames = new Set(['Anna', 'Luca', 'Rossi', 'Chiasso', 'Lugano', 'Milano', 'Roma', 'Italia', 'Svizzera', 'Ticino']);
 const elisions = { c: 'ci', d: 'di', anch: 'anche', neanch: 'neanche', com: 'come', dov: 'dove',
-  vent: 'venti', trent: 'trenta', mezz: 'mezza', quand: 'quando', quant: 'quanto' };
+  vent: 'venti', trent: 'trenta', quarant: 'quaranta', mezz: 'mezza', quand: 'quando', quant: 'quanto' };
 
 function vocabularyForms(text) {
   return (text.normalize('NFC').match(/\p{L}+[’']?/gu) ?? []).flatMap(token => {
@@ -463,7 +562,7 @@ function restoreLessonPractice(state) {
 }
 
 const [dayOneActions] = introCurriculum['2'].translationSets;
-const dayOneActionIds = dayOneActions.cards.map(card => card.id);
+const dayOneActionIds = dayOneActions.cards.filter(card => !card.expanded).map(card => card.id);
 
 function migrateDayOneReinforcement(state) {
   const key = dayOneActions.id;
@@ -474,6 +573,7 @@ function migrateDayOneReinforcement(state) {
   if (actions?.fullTranslation || actions?.credited) return;
   const result = state.results[key];
   const existingIds = actions?.ids ?? result?.answers?.map(answer => answer.id) ?? [];
+  if (existingIds.some(id => allCards.get(id)?.expanded)) return;
   const matches = existingIds.length === dayOneActionIds.length &&
     dayOneActionIds.every(id => existingIds.some(previous => currentCardId(previous) === id));
   if (matches || !(actions || combinations || result)) return;
@@ -545,6 +645,36 @@ function migrateDayOneDictation(state) {
   delete state.sessions[legacyDictationKey];
 }
 
+// Honour verified completions in older saves without manufacturing answers,
+// time or vocabulary for the additional practice. New attempts use all 50.
+function migrateExpandedBlock(state, checkpoint) {
+  for (const lesson of checkpoint.lessons) {
+    const sets = translationSetsForLesson(lesson);
+    const { dictation } = lessonCurriculum[lesson.id];
+    const original = sets.flatMap(set => set.cards).filter(c => !c.expanded);
+    const ids = new Set(original.map(c => c.id));
+    const passed = (set, cards) => correctActivityAnswers({ cards }, state.results[set.id]).length === cards.length;
+    if (sets.every(set => passed(set, set.cards.filter(c => ids.has(c.id))))) {
+      state.results[sets[1].id].passedBeforeExpansion = true;
+      if (passed(dictation, dictation.cards.filter(c => ids.has(c.sourceId)))) {
+        state.results[dictation.id].passedBeforeExpansion = true;
+      }
+    }
+    for (const set of [...sets, dictation]) {
+      const session = state.sessions[set.id];
+      if (!session || !(session.fullTranslation || set === dictation)) continue;
+      const present = new Set([...session.ids, ...(session.credited ?? []).map(answer => answer.id)]);
+      const cards = set === dictation ? dictationOrder(lesson, set.cards) : sets.flatMap(s => s.cards);
+      for (const card of cards) {
+        if ((card.expanded || allCards.get(card.sourceId)?.expanded) && !present.has(card.id)) session.ids.push(card.id);
+      }
+    }
+  }
+  const result = state.results[checkpoint.id];
+  if (result?.answers?.length === 36 && !result.timedOut && result.correct >= standardPassScore &&
+      result.answers.filter(isUnaided).length >= standardPassScore) result.passedBeforeExpansion = true;
+}
+
 export function migrateStudyState(state) {
   // Read original dates before older migrations synthesize missing ones.
   if (!state.study) restoreStudyHistory(state);
@@ -558,6 +688,11 @@ export function migrateStudyState(state) {
   migrateFirstReviewDates(state);
   delete state.sessions['day1-ticino'];
   migrateDayOneReinforcement(state);
+  // The first 50-phrase release used a boolean for the first block only.
+  const migrated = state.expandedBlocks ?? (state.expandedFirstBlock ? 1 : 0);
+  for (const checkpoint of expandedCheckpoints.slice(migrated)) migrateExpandedBlock(state, checkpoint);
+  state.expandedBlocks = expandedCheckpoints.length;
+  delete state.expandedFirstBlock;
   for (const [key, session] of Object.entries(state.sessions)) {
     const activity = courseActivityById.get(key);
     if (activity?.translationSets) extendTranslationSession(state, activity.translationSets, key, session);

@@ -326,6 +326,11 @@ main :focus-visible { scroll-margin-block: 72px; }
 .session-progress::-webkit-progress-value { background: var(--button); border-radius: 10px; }
 .session-progress::-moz-progress-bar { background: var(--button); border-radius: 10px; }
 .translation-card { padding: clamp(21px, 3vw, 34px); }
+.checkpoint-exercise { margin-top: 16px; }
+.checkpoint-exercise .lesson-stages { border-bottom: 0; }
+.checkpoint-exercise .nav-link { pointer-events: none; }
+.checkpoint-exercise .session-progress { margin: 0; border-radius: 0; height: 4px; }
+.result-list .lesson-stages { padding: 4px 0 12px; border-bottom: 0; }
 .translation-direction { display: flex; align-items: center; gap: 8px; width: fit-content; margin-bottom: 13px; background: var(--tint); padding: 4px 9px; border-radius: 6px; color: var(--accent); font-size: 12px; font-weight: 700; }
 .translation-card h2 { font-size: clamp(27px, 3vw, 40px); line-height: 1.18; }
 .translation-form { margin-top: 22px; }
@@ -438,7 +443,7 @@ kbd { padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; backg
 .lesson-stages .nav-link.is-complete > svg { color: var(--completion); }
 .day-next .button.primary:disabled { color: var(--muted); background: var(--white); border-color: var(--line); cursor: default; }
 
-kbd.key-tip, .lesson-stages a[aria-keyshortcuts] .day-step-number {
+kbd.key-tip, .lesson-stages a[aria-keyshortcuts] .day-step-number, .checkpoint-exercise .day-step-number {
   display: inline-grid;
   place-items: center;
   flex: none;

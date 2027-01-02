@@ -27,10 +27,17 @@ Open [http://127.0.0.1:4174](http://127.0.0.1:4174/) in a desktop browser. Press
 **30-day plan.** With four hours of focused study each day, you can finish the entire course in a month. Aim for four lessons and one checkpoint a day, with time for review.
 
 1. **Learn** a pattern from short examples. Play the Italian aloud and repeat it.
-2. **Translate** six model sentences and twelve new combinations from English into Italian.
-3. **Dictation** uses the same 18 phrases. Listen, type what you hear and press **F2** to replay. Completing the dictation finishes the lesson.
+2. **Translate** from English into Italian. The first 28 teaching lessons (through lesson 34) have six model sentences and 44 practice phrases each. Later lessons have six model sentences and 12 practice phrases each.
+3. **Dictation** uses the same phrases, shuffled in the first seven blocks. Listen, type what you hear and press **F2** to replay. Completing the dictation finishes the lesson.
 
-**Checkpoints** follow every four lessons. You get nine random phrases from each lesson, shuffled together. Score at least **31/36** within **15 seconds per phrase**. If the timer goes below zero, you can finish typing, but the answer earns no points. Leaving or refreshing resets the attempt.
+**Checkpoints** follow every four lessons.
+
+- **Checkpoints 1–7 (lessons 5, 10, 15, 20, 25, 30 and 35)** each draw 25 different phrases from each of the four preceding lessons. Translate 50 phrases. Score **42/50** or better to unlock dictation on 50 others. A lower score ends the attempt and sends missed translations to Review. Dictation also requires **42/50**. Audio starts automatically. Press **F2** to replay. Both parts allow **20 seconds per phrase**.
+- **Checkpoints 8–30** mix nine translations from each of the four preceding lessons. You have **15 seconds per phrase** and need **31/36**.
+
+You can finish typing after the timer reaches zero, but the answer earns no points. Leaving or refreshing resets the attempt. When you finish, missed and late phrases go into Review.
+
+Coming back to an older save? Previously unlocked lessons stay accessible. Progress counts translations and dictations separately. Choose **Practice new phrases** to finish the added material. A lesson counts as complete after the explanation and both full sets. A previous 36-phrase checkpoint result stays visible until you take the new checkpoint.
 
 **Review** brings back the exact phrases you missed. In translation and dictation, mistakes and hints also send the phrase to the end of the current queue. Fixing it in the lesson keeps it on today's review list. Each correct answer without help in scheduled review sets the next interval to **1, 3, 7, 14, then 30 days**. Answer correctly at the end of the 30-day interval to finish. A mistake or hint restarts the sequence and brings the phrase back at the end of the round.
 

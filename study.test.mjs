@@ -4,14 +4,18 @@ import { archivedCheckpointGroups, checkpointsForLessons, courseCards, courseChe
   courseLessons, introPractice, lessonCurriculum, lessons, plannedCourseSize, speechTurns } from './course.mjs';
 import { allCards, revisedCityIds, skillByCard } from './practice.mjs';
 import {
-  addSessionAnswer, canOpenCheckpoint, canOpenLesson, checkpointQuestionTimeLimitMs, checkpointTimeLeft, correctActivityAnswers, courseStageProgress, createState,
+  addSessionAnswer, canOpenCheckpoint, canOpenCheckpointDictation, canOpenLesson, checkpointQuestionTimeLimitMs, checkpointTimeLeft, correctActivityAnswers, courseStageProgress, createState,
   drawCheckpoint, explainAnswer, extendTranslationSession, finishCheckpoint, gradeAnswer, isCheckpointCompleted, italianVoice, legacyDictationKey,
-  isLessonCompleted, isLessonStepCompleted, lessonStageIds, migrateReview, migrateStudyState,
-  orderReviewCards, recordAttempt, reviewCards, translationSetsForLesson,
+  activityProgress, isLessonCompleted, isLessonStepCompleted, lessonStageIds, migrateReview, migrateStudyState,
+  orderReviewCards, recordAttempt, reviewCards, translationSetsForLesson, dictationOrder, dictationSources, checkpointScores, checkpointLimitMs,
   addStudyTime, studyDateKey, studyOverview, studySeries,
 } from './study.mjs';
 
-const [firstCheckpoint] = courseCheckpoints;
+const expandedTests = courseCheckpoints.slice(0, 7);
+const [firstCheckpoint, secondCheckpoint, thirdCheckpoint] = expandedTests;
+const standardCheckpoint = courseCheckpoints[expandedTests.length];
+const expandedLessons = expandedTests.flatMap(cp => cp.lessons);
+const expectedPhrases = lesson => expandedLessons.includes(lesson) ? 50 : 18;
 
 const publishedSize = 150;
 test('blocks unlock in sequence and each stage starts after its preceding checkpoint', () => {
@@ -256,10 +260,10 @@ test('stage three checks meaning, agreement and common alternatives in each bloc
 
 test('English prompts are unique and paired with Italian answers', () => {
   const cards = courseLessons.flatMap(lesson => translationSetsForLesson(lesson).flatMap(set => set.cards));
-  assert.equal(cards.length, (publishedSize / 5) * 4 * 18);
+  assert.equal(cards.length, courseLessons.reduce((sum, lesson) => sum + expectedPhrases(lesson), 0));
   for (const lesson of courseLessons) {
     const prompts = translationSetsForLesson(lesson).flatMap(set => set.cards.map(card => card.en));
-    assert.equal(new Set(prompts).size, 18, lesson.title);
+    assert.equal(new Set(prompts).size, expectedPhrases(lesson), lesson.title);
   }
   assert.ok(cards.every(card => card.en && card.answers.length));
   assert.doesNotMatch(JSON.stringify([courseLessons, lessonCurriculum, [...allCards]]), /\p{Script=Cyrillic}/u);
@@ -308,8 +312,12 @@ test('assign all listening parts, dialogue roles, dictations and alternate answe
   }
   for (const card of allCards.values()) {
     for (const answer of card.answers) {
-      if (/\b(Anna|Giulia)\b/.test(answer)) assert.equal(speechTurns(answer)[0].speaker, 'female');
-      if (/\b(Luca|Paolo)\b/.test(answer)) assert.equal(speechTurns(answer)[0].speaker, 'male');
+      const female = /\b(Anna|Giulia)\b/.test(answer);
+      const male = /\b(Luca|Paolo)\b/.test(answer);
+      if (female || male) {
+        // A narrator naming both people in one sentence has no assigned gender.
+        assert.equal(speechTurns(answer)[0].speaker, female && male ? '' : female ? 'female' : 'male', answer);
+      }
     }
   }
 });
@@ -321,7 +329,7 @@ test('all lesson, practice and dictation cards are valid', () => {
     .flatMap(({ translationSets, dictation }) => [...translationSets, dictation])
     .flatMap(set => set.cards);
   const practiceIds = new Set(lessonPracticeCards.map(card => card.id));
-  assert.equal(practiceIds.size, lessons.length * 30);
+  assert.equal(practiceIds.size, expandedLessons.length * 94 + (courseLessons.length - expandedLessons.length) * 30);
   assert.equal(allCards.size, courseCards.size + practiceIds.size);
   for (const card of allCards.values()) {
     assert.ok(skillByCard.get(card.id));
@@ -352,7 +360,7 @@ test('Via Roma accepts both verbs and address orders in translation, review and 
   const state = createState();
   recordAttempt(state, { id, grade: 'incorrect' }, 100);
   const review = reviewCards(state, 100)[0].card;
-  const checkpoint = drawCheckpoint(courseCheckpoints[2], [], () => 0.4).find(c => c.id === id);
+  const checkpoint = drawCheckpoint(thirdCheckpoint, [], () => 0).find(c => c.id === id);
   for (const card of [allCards.get(id), review, checkpoint]) {
     assert.equal(card.id, id);
     for (const start of ['vivo', 'abito', 'io vivo', 'io abito']) {
@@ -455,7 +463,7 @@ test('introductory exercises use vocabulary from their lessons', () => {
     ...introPractice.reading.map(item => item.text),
     ...introPractice.writing.map(item => item.example),
     ...[...introPractice.translationSets, ...Object.values(introCurriculum).map(lesson => lesson.dictation)]
-      .flatMap(set => set.cards.flatMap(card => card.answers)),
+      .flatMap(set => set.cards.flatMap(card => card.expanded ? [card.answers[0]] : card.answers)),
     ...archivedCheckpointGroups.flat().flatMap(card => card.answers),
   ]) {
     assert.deepEqual(words(text).filter(word => !lessonVocabulary.has(word)), [], text);
@@ -469,7 +477,7 @@ test('every published exercise builds on the examples already shown', () => {
     const { listening, speaking, reading, writing, dictation } = lessonCurriculum[lesson.id];
     const translations = translationSetsForLesson(lesson).flatMap(set => set.cards);
     assert.deepEqual([translations, dictation.cards, listening, speaking, reading, writing].map(items => items.length),
-      [18, 18, 6, 6, 4, 3]);
+      [expectedPhrases(lesson), expectedPhrases(lesson), 6, 6, 4, 3]);
     assert.ok(speaking.some(task => task.cue));
     for (const [, word] of lesson.reference?.entries ?? []) vocabulary.add(word);
     for (const [italian] of lesson.examples) {
@@ -529,7 +537,7 @@ test('lesson 150 uses only lessons 146–149 and reviews the actual missed phras
   assert.deepEqual(Object.keys(state.review), [ids[0]]);
 });
 
-test('all checkpoints shuffle nine distinct prompts from each of four lessons', () => {
+test('standard checkpoints shuffle nine distinct prompts from each of four lessons', () => {
   const checkpoints = checkpointsForLessons(courseLessons);
   assert.deepEqual(checkpoints.map(checkpoint => checkpoint.lessons.map(lesson => lesson.id)),
     [['1', '2', '3', '4'], ['06', '07', '08', '09'], ['11', '12', '13', '14'], ['16', '17', '18', '19'],
@@ -538,7 +546,7 @@ test('all checkpoints shuffle nine distinct prompts from each of four lessons', 
       ...Array.from({ length: (publishedSize - 50) / 5 }, (_, n) => [51, 52, 53, 54].map(id => String(id + 5 * n)))]);
   assert.deepEqual(courseCheckpoints, checkpoints);
 
-  for (const checkpoint of checkpoints) {
+  for (const checkpoint of checkpoints.slice(expandedTests.length)) {
     const lessonByCard = new Map(checkpoint.lessons.flatMap(lesson =>
       translationSetsForLesson(lesson).flatMap(set => set.cards.map(card => [card.id, lesson.id]))));
     const first = drawCheckpoint(checkpoint, [], () => 0);
@@ -554,13 +562,375 @@ test('all checkpoints shuffle nine distinct prompts from each of four lessons', 
   }
 });
 
+function readyForCheckpoint(target) {
+  const state = createState();
+  for (const checkpoint of courseCheckpoints) {
+    completeLessons(state, checkpoint.lessons);
+    if (checkpoint === target) return state;
+    const answers = drawCheckpoint(checkpoint).map(({ id }) => ({ id, grade: 'correct' }));
+    state.results[checkpoint.id] = { answers, correct: answers.length };
+  }
+  throw Error('Unknown checkpoint');
+}
+
+test('first block translations allow natural variants while dictation follows the spoken phrase', () => {
+  const check = (id, text) => gradeAnswer(text, allCards.get(id).answers);
+  assert.equal(check('practice-1-14', 'Io vengo da Milano e abito a Chiasso'), 'correct');
+  assert.equal(check('practice-1-14', 'Io vengo da Milano e abito in Chiasso'), 'incorrect');
+  assert.equal(check('practice-2-23', 'Ora abito a Chiasso'), 'correct');
+  assert.equal(check('practice-3-7', 'Queste mele mi piacciono'), 'correct');
+  assert.equal(check('practice-3-7', 'Mi piace queste mele'), 'incorrect');
+  assert.equal(check('practice-4-5', "Vorrei una bottiglia d'acqua naturale"), 'correct');
+  assert.equal(check('dictation-practice-1-14', 'Io vengo da Milano e abito a Chiasso'), 'incorrect');
+});
+
+test('lessons 16–19 allow natural variants while checking articles, agreement and number', () => {
+  for (const [id, accepted, rejected] of [
+    ['16-12', 'Io vorrei uno spazzolino da denti', 'Vorrei un spazzolino'],
+    ['16-31', "Ho un'amica a Chiasso", 'Ho un amico a Chiasso'],
+    ['17-8', "Dove si trova l’ombrello?", 'Dov’è lo ombrello?'],
+    ['18-27', 'Tu quanti quaderni rossi hai?', 'Quanti quaderni rosse hai?'],
+    ['19-4', "C'è una biblioteca a Chiasso", 'Ci sono una biblioteca a Chiasso'],
+    ['19-20', 'Non ci sono negozi dietro la stazione', 'Ci sono negozi dietro la stazione'],
+  ]) {
+    const card = allCards.get('practice-' + id);
+    assert.equal(gradeAnswer(accepted, card.answers, card.cityWords), 'correct', accepted);
+    assert.equal(gradeAnswer(rejected, card.answers, card.cityWords), 'incorrect', rejected);
+  }
+});
+
+test('lessons 21–24 distinguish person and verb patterns from valid translation variants', () => {
+  for (const [suffix, alternative, wrong] of [
+    ['21-13', 'Sto aspettando il bus', 'Aspetto per il bus'],
+    ['21-27', 'Noi cerchiamo un appartamento a Chiasso', 'Cerciamo un appartamento a Chiasso'],
+    ['21-32', 'Loro vivono vicino al centro', 'Viviamo vicino al centro'],
+    ['22-22', 'Tu rispondi al messaggio?', 'Rispondi il messaggio?'],
+    ['22-26', 'Loro rispondono ai messaggi', 'Rispondete ai messaggi'],
+    ['23-20', 'Tu capisci le istruzioni?', 'Capite le istruzioni?'],
+    ['23-27', 'Voi preferite il treno?', 'Preferiscete il treno?'],
+    ['24-4', 'Noi abbiamo freddo', 'Siamo freddo'],
+    ['24-20', 'Ci serve aiuto', 'Abbiamo bisogno aiuto'],
+    ['24-31', 'Chi ha i biglietti?', 'Chi a i biglietti?'],
+  ]) {
+    const id = 'practice-' + suffix;
+    const card = allCards.get(id);
+    const dictation = lessonCurriculum[suffix.split('-')[0]].dictation.cards.find(c => c.sourceId === id);
+    assert.equal(gradeAnswer(alternative, card.answers, card.cityWords), 'correct', alternative);
+    assert.equal(gradeAnswer(wrong, card.answers, card.cityWords), 'incorrect', wrong);
+    assert.deepEqual(dictation.answers, [card.answers[0]]);
+    if (alternative !== card.answers[0]) {
+      assert.equal(gradeAnswer(alternative, dictation.answers), 'incorrect', alternative);
+    }
+  }
+});
+
+test('lessons 26–29 distinguish times, dates, reflexives and frequency in translation and dictation', () => {
+  for (const [suffix, alternative, wrong] of [
+    ['26-1', 'Mi scusi, che ora è?', 'Io mi scusi, che ora è?'],
+    ['26-12', 'Sono le nove e cinquantacinque', 'Sono le dieci e cinque'],
+    ['26-13', 'Sono le dodici e quarantacinque', 'Sono le una meno un quarto'],
+    ['27-6', 'Domani sarà l’otto marzo', 'Domani è il otto marzo'],
+    ['27-23', 'Giovedì ti va bene?', 'Tu ti va bene giovedì?'],
+    ['27-24', 'Mi va bene sabato', 'Io mi va bene sabato'],
+    ['28-7', 'Voi vi lavate i denti?', 'Ti lavi i denti?'],
+    ['28-23', 'Io esco di casa alle otto e trenta', 'Io esco di casa alle otto'],
+    ['29-2', 'Vado in palestra due volte a settimana', 'Vado in palestra due volte al mese'],
+    ['29-24', 'Ogni quanto vai in palestra?', 'A che ora vai in palestra?'],
+    ['29-28', 'Non sempre mi addormento subito', 'Non mi addormento mai subito'],
+  ]) {
+    const id = 'practice-' + suffix;
+    const card = allCards.get(id);
+    const dictation = lessonCurriculum[suffix.split('-')[0]].dictation.cards.find(c => c.sourceId === id);
+    assert.equal(gradeAnswer(alternative, card.answers), 'correct', alternative);
+    assert.equal(gradeAnswer(wrong, card.answers), 'incorrect', wrong);
+    assert.equal(gradeAnswer(alternative, dictation.answers), 'incorrect', alternative);
+  }
+});
+
+test('lessons 31–34 check the direction of travel, speaker, landmarks and turns', () => {
+  for (const [suffix, alternative, wrong] of [
+    ['31-12', 'Noi andiamo allo stadio', 'Andiamo al stadio'],
+    ['31-23', 'Io vado in bici al lago', 'Io vado in bici dal lago'],
+    ['31-26', 'Voi come andate a scuola?', 'Come vai a scuola?'],
+    ['32-3', 'Anna sta venendo dall’ufficio', 'Anna viene in ufficio'],
+    ['32-4', 'Noi veniamo dallo stadio', 'Veniamo dal stadio'],
+    ['32-15', 'Dal binario tre parte il treno', 'Il treno parte dal binario due'],
+    ['33-2', 'Mi scusi, dove si trova l’uscita?', 'Scusa, dove si trova l’uscita?'],
+    ['33-18', 'La libreria è fra il cinema e la banca', 'La libreria è fra la banca e il bar'],
+    ['34-9', 'Alla rotatoria prendi la terza uscita', 'Alla rotonda prendi la seconda uscita'],
+    ['34-11', 'Prima del ponte svolta a destra', 'Gira a destra dopo il ponte'],
+    ['34-29', 'Esci dalla stazione e svolta a sinistra', 'Esci dalla stazione e gira a destra'],
+  ]) {
+    const id = 'practice-' + suffix;
+    const card = allCards.get(id);
+    const dictation = lessonCurriculum[suffix.split('-')[0]].dictation.cards.find(c => c.sourceId === id);
+    assert.equal(gradeAnswer(alternative, card.answers, card.cityWords), 'correct', alternative);
+    assert.equal(gradeAnswer(wrong, card.answers, card.cityWords), 'incorrect', wrong);
+    assert.equal(gradeAnswer(alternative, dictation.answers), 'incorrect', alternative);
+  }
+});
+
+test('expanded dictations shuffle a copy of the same 50 prompts in each expanded block', () => {
+  for (const lesson of courseLessons) {
+    const { cards } = lessonCurriculum[lesson.id].dictation;
+    const original = cards.slice();
+    const drawn = dictationOrder(lesson, cards, () => 0);
+    assert.deepEqual(cards, original);
+    if (!expandedLessons.includes(lesson)) {
+      assert.deepEqual(drawn, original);
+      continue;
+    }
+    assert.equal(drawn.length, 50);
+    assert.notDeepEqual(drawn, original);
+    assert.deepEqual(new Set(drawn), new Set(original));
+  }
+  for (const cp of expandedTests) {
+    const phrases = cp.lessons.flatMap(l => lessonCurriculum[l.id].dictation.cards.map(c => c.answers[0].toLowerCase().replace(/[.,?!]/g, '')));
+    assert.equal(new Set(phrases).size, 200);
+  }
+});
+
+for (const cp of expandedTests) {
+  test(`checkpoint ${cp.number} samples 25 per lesson, balanced across two disjoint halves`, () => {
+    const byLesson = new Map(cp.lessons.flatMap(lesson =>
+      translationSetsForLesson(lesson).flatMap(set => set.cards.map(card => [card.id, lesson.id]))));
+    const first = drawCheckpoint(cp, [], () => 0);
+    const second = drawCheckpoint(cp, first.map(c => c.id), () => 0);
+    assert.notDeepEqual(new Set(first), new Set(second));
+    for (const cards of [first, second, drawCheckpoint(cp)]) {
+      assert.equal(cards.length, 100);
+      assert.equal(new Set(cards.map(c => c.answers[0])).size, 100);
+      assert.ok(cards.slice(0, 50).every(c => !dictationSources.has(c.id)));
+      assert.ok(cards.slice(50).every(c => dictationSources.has(c.id) && c.answers.length === 1));
+      const sources = cards.map(c => byLesson.get(dictationSources.get(c.id) ?? c.id));
+      for (const lesson of cp.lessons) {
+        assert.equal(sources.filter(id => id === lesson.id).length, 25);
+        assert.ok([12, 13].includes(sources.slice(0, 50).filter(id => id === lesson.id).length));
+      }
+    }
+  });
+
+  test(`checkpoint ${cp.number} requires 42 on each half and queues the source phrases including late dictation`, () => {
+    const key = cp.id;
+    assert.equal(checkpointLimitMs(key), 20000);
+    assert.equal(checkpointLimitMs(standardCheckpoint.id), 15000);
+    for (const [translation, dictation, passed] of [[42, 42, true], [50, 41, false]]) {
+      const state = readyForCheckpoint(cp);
+      const ids = drawCheckpoint(cp).map(c => c.id);
+      const session = { key, mode: 'test', ids, answers: [], startedAt: 0, questionStartedAt: 0 };
+      const missed = [];
+      let now = 0;
+      for (const [i, id] of ids.entries()) {
+        const correct = i < 50 ? i < translation : i - 50 < dictation;
+        if (!correct) missed.push(dictationSources.get(id) ?? id);
+        now += correct ? 19999 : 20000;
+        addSessionAnswer(session, { id, grade: 'correct' }, now);
+      }
+      assert.ok(finishCheckpoint(state, session, now));
+      const saved = migrateStudyState(structuredClone(state));
+      assert.deepEqual(checkpointScores(saved.results[key], cp), [translation, dictation]);
+      assert.equal(isCheckpointCompleted(saved, cp), passed);
+      assert.equal(canOpenLesson(saved, courseLessons[cp.number * 4]), passed);
+      assert.deepEqual(new Set(reviewCards(saved, now).map(c => c.id)), new Set(missed));
+    }
+  });
+
+  test(`checkpoint ${cp.number} dictation unlocks after all 50 translations and at least 42 points in this attempt`, () => {
+    const { id: key, format } = cp;
+    for (const score of [41, 42]) {
+      const state = readyForCheckpoint(cp);
+      const ids = drawCheckpoint(cp).map(c => c.id);
+      const answers = ids.slice(0, 50).map((id, index) => ({ id, grade: 'correct', late: index >= score }));
+      const last = answers.pop();
+      const session = { key, mode: 'test', ids, answers, startedAt: 0 };
+      assert.equal(canOpenCheckpointDictation(format, session), false);
+      assert.equal(finishCheckpoint(state, session, 100), false);
+      answers.push(last);
+      assert.equal(canOpenCheckpointDictation(format, session), score === 42);
+      assert.equal(finishCheckpoint(state, session, 200), score === 41);
+      if (score === 42) {
+        assert.equal(state.results[key], undefined);
+        continue;
+      }
+      const saved = migrateStudyState(structuredClone(state));
+      assert.equal(saved.results[key].total, 50);
+      assert.deepEqual(checkpointScores(saved.results[key], cp), [41]);
+      assert.equal(canOpenCheckpointDictation(format, saved.results[key]), false);
+      assert.equal(canOpenLesson(saved, courseLessons[cp.number * 4]), false);
+      assert.equal(saved.attempts.total, 50);
+      assert.deepEqual(new Set(Object.keys(saved.review)), new Set(ids.slice(41, 50)));
+      const extra = ids.slice(50).map(id => ({ id, grade: 'correct' }));
+      assert.equal(finishCheckpoint(state, { ...session, answers: answers.concat(extra) }, 300), false);
+    }
+  });
+}
+
+test('conversation practice distinguishes informal and formal questions, jobs and agreement', () => {
+  for (const [id, accepted, rejected] of [
+    ['06-16', 'Anna, benvenuta a Lugano!', 'Benvenuto a Lugano, Anna!'],
+    ['07-17', 'Tu vivi vicino alla stazione?', 'Lei vive vicino alla stazione?'],
+    ['07-29', 'Da quanto abiti qui?', 'Da quanto abita qui?'],
+    ['08-3', 'Lavoro come cuoca in un ristorante.', 'Faccio il cuoco in un ristorante.'],
+    ['08-30', 'Tu parli il tedesco al lavoro?', 'Lei parla il tedesco al lavoro?'],
+    ['09-5', 'Lei vive vicino alla stazione?', 'Vivi vicino alla stazione?'],
+    ['09-15', 'Mi scusi, mi può aiutare?', 'Scusa, mi puoi aiutare?'],
+    ['09-27', "Mi scusi, dov’è la fermata dell'autobus?", 'Scusa, dov’è la fermata del bus?'],
+  ]) {
+    const card = allCards.get('practice-' + id);
+    assert.equal(gradeAnswer(accepted, card.answers), 'correct', accepted);
+    assert.equal(gradeAnswer(rejected, card.answers), 'incorrect', rejected);
+  }
+});
+
+test('personal information checks age, phone digits, register, agreement and family articles', () => {
+  for (const [id, accepted, rejected] of [
+    ['11-15', 'Ho quasi trenta anni', 'Sono quasi trent’anni'],
+    ['11-17', 'Voi quanti anni avete?', 'Quanti anni hai?'],
+    ['11-26', 'Luca compie quaranta anni oggi', 'Luca compio quarant’anni oggi'],
+    ['11-32', 'Io abito a Chiasso da tre settimane', 'Io vivo in Chiasso da tre settimane'],
+    ['12-3', 'Tu vivi in via Milano a Lugano?', 'Tu vivi a Milano in via Lugano?'],
+    ['12-5', 'Io vivo in via Milano al numero quindici', 'Abito in via Milano al numero cinquanta'],
+    ['12-20', 'Il mio numero è quattro quattro uno', 'Il mio numero è 441'],
+    ['12-25', 'Potrebbe ripetere le ultime tre cifre?', 'Puoi ripetere le ultime tre cifre?'],
+    ['13-7', 'Voi siete colleghe?', 'Siete colleghi?'],
+    ['13-16', 'Sono studentesse', 'Io sono studentesse'],
+    ['13-22', 'Voi siete italiane?', 'Noi siamo italiane'],
+    ['14-20', 'Questi sono i miei nonni', 'Io sono i miei nonni'],
+    ['14-25', 'I miei genitori abitano in Ticino', 'Miei genitori vivono in Ticino'],
+    ['14-31', 'Mio fratello maggiore ha trentadue anni', 'Mia fratello maggiore ha trentadue anni'],
+  ]) {
+    const card = allCards.get('practice-' + id);
+    assert.equal(gradeAnswer(accepted, card.answers, card.cityWords), 'correct', accepted);
+    assert.equal(gradeAnswer(rejected, card.answers, card.cityWords), 'incorrect', rejected);
+  }
+  assert.equal(speechTurns('Sono italiana.')[0].speaker, 'female');
+  assert.equal(speechTurns('Non sono pronto.')[0].speaker, 'male');
+  assert.equal(speechTurns('Sì, siamo pronte.')[0].speaker, 'female');
+});
+
+for (const cp of expandedTests.slice(1)) {
+  test(`upgrade an old block ${cp.number} without reprocessing earlier blocks`, () => {
+    const old = readyForCheckpoint(cp);
+    if (cp.number === 2) {
+      delete old.expandedBlocks;
+      old.expandedFirstBlock = true;
+    } else old.expandedBlocks = cp.number - 1;
+    const answers = [];
+    for (const lesson of cp.lessons) {
+      const sets = translationSetsForLesson(lesson);
+      for (const set of [...sets, lessonCurriculum[lesson.id].dictation]) {
+        const result = old.results[set.id];
+        result.answers = result.answers.filter(({id}) => !allCards.get(dictationSources.get(id) ?? id).expanded);
+        result.correct = result.answers.length;
+      }
+      answers.push(...sets.flatMap(set => old.results[set.id].answers).slice(0, 9));
+    }
+    old.results[cp.id] = { answers, correct: 36, total: 36 };
+    const restored = migrateStudyState(structuredClone(old));
+    assert.equal(restored.expandedBlocks, expandedTests.length);
+    assert.deepEqual(restored.results['lesson-1-dictation'], old.results['lesson-1-dictation']);
+    assert.ok(canOpenLesson(restored, courseLessons[cp.number * 4]));
+    assert.ok(!isCheckpointCompleted(restored, cp));
+    for (const lesson of cp.lessons) {
+      assert.ok(!isLessonCompleted(restored, lesson));
+      assert.ok(!isLessonStepCompleted(restored, lesson, 'translate'));
+      assert.ok(!isLessonStepCompleted(restored, lesson, 'listen'));
+      assert.deepEqual(activityProgress(restored, translationSetsForLesson(lesson)), { solved: 18, total: 50 });
+      assert.deepEqual(activityProgress(restored, [lessonCurriculum[lesson.id].dictation]), { solved: 18, total: 50 });
+    }
+    assert.equal(restored.results[lessonCurriculum[cp.lessons[0].id].dictation.id].answers.length, 18);
+    assert.equal(restored.practicedLessonCards['practice-' + cp.lessons[0].id + '-1'], undefined);
+    assert.deepEqual(migrateStudyState(structuredClone(restored)), restored);
+    old.results[lessonCurriculum[cp.lessons.at(-1).id].dictation.id].answers.pop();
+    assert.ok(!canOpenCheckpoint(migrateStudyState(old), cp));
+  });
+}
+
+test('old verified passes remain accessible without crediting unseen words or passing partial saves', () => {
+  const old = completedFirstBlock();
+  delete old.expandedBlocks;
+  const answers = [];
+  for (const lesson of firstCheckpoint.lessons) {
+    const sets = translationSetsForLesson(lesson);
+    for (const set of [...sets, lessonCurriculum[lesson.id].dictation]) {
+      const result = old.results[set.id];
+      result.answers = result.answers.filter(({id}) => !allCards.get(dictationSources.get(id) ?? id).expanded);
+      result.correct = result.answers.length;
+    }
+    answers.push(...sets.flatMap(set => old.results[set.id].answers).slice(0, 9));
+  }
+  old.results[firstCheckpoint.id] = { answers, correct: 36, total: 36 };
+  const migrated = migrateStudyState(structuredClone(old));
+  assert.ok(canOpenLesson(migrated, courseLessons[4]));
+  assert.equal(migrated.results['lesson-1-dictation'].answers.length, 18);
+  assert.equal(migrated.practicedLessonCards['practice-1-1'], undefined);
+  assert.deepEqual(migrateStudyState(structuredClone(migrated)), migrated);
+  assert.ok(!isLessonCompleted(migrated, courseLessons[0]));
+  assert.ok(!isCheckpointCompleted(migrated, firstCheckpoint));
+  const full = completedFirstBlock();
+  const [, practice] = translationSetsForLesson(courseLessons[0]);
+  migrated.results[practice.id] = full.results[practice.id];
+  assert.ok(isLessonStepCompleted(migrated, courseLessons[0], 'translate'));
+  assert.ok(!isLessonCompleted(migrated, courseLessons[0]));
+  assert.ok(canOpenLesson(migrated, courseLessons[4]));
+  migrated.results['lesson-1-dictation'] = full.results['lesson-1-dictation'];
+  assert.ok(isLessonCompleted(migrated, courseLessons[0]));
+  completeLessons(migrated, firstCheckpoint.lessons);
+  assert.ok(!isCheckpointCompleted(migrated, firstCheckpoint));
+  assert.ok(canOpenLesson(migrated, courseLessons[4]));
+  old.results['lesson-1-dictation'].answers.pop();
+  assert.ok(!canOpenLesson(migrateStudyState(old), courseLessons[1]));
+});
+
+test('progress counts distinct unaided tasks per step across results, credits and ongoing attempts', () => {
+  for (const lesson of [courseLessons[0], standardCheckpoint.lessons[0]]) {
+    const state = createState();
+    const sets = translationSetsForLesson(lesson);
+    const [base, extra] = sets;
+    const { dictation } = lessonCurriculum[lesson.id];
+    const answer = ({ id }) => ({ id, grade: 'correct' });
+    const total = dictation.cards.length;
+    const credit = base.cards.map(answer);
+    state.results[base.id] = { answers: credit };
+    state.sessions[extra.id] = {
+      credited: credit,
+      answers: [answer(extra.cards[0]), answer(extra.cards[0]), { ...answer(extra.cards[1]), hint: true },
+        { ...answer(extra.cards[2]), grade: 'incorrect' }, answer(dictation.cards[0])],
+    };
+    assert.deepEqual(activityProgress(state, sets), { solved: credit.length + 1, total });
+    assert.deepEqual(activityProgress(state, [dictation]), { solved: 0, total });
+    state.sessions[dictation.id] = { answers: [answer(dictation.cards[0]), answer(dictation.cards[1])] };
+    assert.deepEqual(activityProgress(state, [dictation]), { solved: 2, total });
+    assert.ok(!isLessonCompleted(state, lesson));
+    completeLessons(state, [lesson]);
+    assert.deepEqual(activityProgress(state, sets), { solved: total, total });
+    assert.deepEqual(activityProgress(state, [dictation]), { solved: total, total });
+    assert.ok(isLessonCompleted(state, lesson));
+  }
+});
+
+test('old in-progress queues retain drafts and receive the new prompts exactly once', () => {
+  const [base, extra] = translationSetsForLesson(courseLessons[0]);
+  for (const set of [base, lessonCurriculum['1'].dictation]) {
+    const state = createState();
+    delete state.expandedBlocks;
+    const ids = (set === base ? [...base.cards, ...extra.cards] : set.cards).slice(0, 18).map(c => c.id);
+    state.sessions[set.id] = { ids: ids.slice(), fullTranslation: set === base, draft: 'Mi chia', answers: [] };
+    const resumed = migrateStudyState(migrateStudyState(state)).sessions[set.id];
+    assert.equal(resumed.draft, 'Mi chia');
+    assert.deepEqual(resumed.ids.slice(0, 18), ids);
+    assert.equal(new Set(resumed.ids).size, 50);
+    assert.equal(resumed.ids.length, 50);
+  }
+});
+
 test('an expired checkpoint clock keeps running until submission and resets per phrase', () => {
   const state = createState();
   const startedAt = new Date(2026, 11, 15, 10).getTime();
-  const ids = drawCheckpoint(firstCheckpoint, [], () => 0).map(card => card.id);
+  const ids = drawCheckpoint(standardCheckpoint, [], () => 0).map(card => card.id);
   const answers = [{ id: ids[0], grade: 'correct' }, { id: ids[1], grade: 'incorrect' }];
   const questionStartedAt = startedAt + 19000;
-  const session = { key: firstCheckpoint.id, title: 'Checkpoint 1', mode: 'test', ids, answers, startedAt, questionStartedAt };
+  const session = { key: standardCheckpoint.id, title: `Checkpoint ${standardCheckpoint.number}`, mode: 'test', ids, answers, startedAt, questionStartedAt };
   const deadline = questionStartedAt + checkpointQuestionTimeLimitMs;
 
   assert.equal(checkpointTimeLeft({ ...session, questionStartedAt: startedAt }, startedAt + 10000), 5000);
@@ -568,11 +938,11 @@ test('an expired checkpoint clock keeps running until submission and resets per 
   assert.equal(checkpointTimeLeft(session, deadline - 1), 1);
   assert.equal(checkpointTimeLeft(session, deadline), 0);
   assert.equal(finishCheckpoint(state, session, deadline - 1), false);
-  assert.equal(state.results[firstCheckpoint.id], undefined);
+  assert.equal(state.results[standardCheckpoint.id], undefined);
   const lateAt = deadline + 62000;
   assert.equal(checkpointTimeLeft(session, lateAt), -62000);
   assert.equal(finishCheckpoint(state, session, lateAt), false);
-  assert.equal(state.results[firstCheckpoint.id], undefined);
+  assert.equal(state.results[standardCheckpoint.id], undefined);
   const text = allCards.get(ids[2]).answers[0];
   addSessionAnswer(session, { id: ids[2], grade: 'correct', text }, lateAt);
   assert.deepEqual(answers[2], { id: ids[2], grade: 'correct', text, late: true });
@@ -586,22 +956,22 @@ test('an expired checkpoint clock keeps running until submission and resets per 
 
 test('late translations count as misses, including the last one, with the same pass threshold', () => {
   for (const lateCount of [5, 6]) {
-    const state = completedFirstBlock();
-    const ids = drawCheckpoint(firstCheckpoint).map(card => card.id);
-    const session = { key: firstCheckpoint.id, mode: 'test', ids, answers: [], startedAt: 100, questionStartedAt: 100 };
+    const state = readyForCheckpoint(standardCheckpoint);
+    const ids = drawCheckpoint(standardCheckpoint).map(card => card.id);
+    const session = { key: standardCheckpoint.id, mode: 'test', ids, answers: [], startedAt: 100, questionStartedAt: 100 };
     let now = session.startedAt;
     for (const [index, id] of ids.entries()) {
       now += index < ids.length - lateCount ? 14999 : 15000 + index;
       addSessionAnswer(session, { id, grade: 'correct', text: allCards.get(id).answers[0] }, now);
     }
     assert.equal(finishCheckpoint(state, session, now), true);
-    const result = state.results[firstCheckpoint.id];
+    const result = state.results[standardCheckpoint.id];
     assert.equal(result.correct, 36 - lateCount);
     assert.equal(result.durationMs, now - session.startedAt);
     assert.equal(result.timedOut, false);
     assert.deepEqual(state.attempts, { total: 36, correct: 36 - lateCount });
     const restored = migrateStudyState(structuredClone(state));
-    assert.equal(isCheckpointCompleted(restored, firstCheckpoint), lateCount === 5);
+    assert.equal(isCheckpointCompleted(restored, standardCheckpoint), lateCount === 5);
     assert.deepEqual(reviewCards(restored, now).map(item => item.id).sort(), ids.slice(-lateCount).sort());
   }
 });
@@ -628,7 +998,7 @@ test('both introductory lessons include local examples within their regular exer
   }
   const translationCounts = curriculum.map((lesson, index) =>
     lessons[index].cards.length + lesson.translationSets.flatMap(set => set.cards).length);
-  assert.deepEqual(translationCounts, [18, 18]);
+  assert.deepEqual(translationCounts, [50, 50]);
   assert.deepEqual(new Set(curriculum.flatMap(lesson => lesson.translationSets)),
     new Set(introPractice.translationSets));
   const [actions] = introCurriculum['2'].translationSets;
@@ -672,7 +1042,7 @@ test('lesson two introduces non using a phrase from lesson one before negative p
   assert.ok(introCurriculum[actions.id].listening.some(item => /\bnon\b/iu.test(item.text)));
 });
 
-test('later lessons have twelve reinforcement cards and listening that use taught words', () => {
+test('later lessons use taught words in reinforcement and listening', () => {
   const words = text => text.toLowerCase().match(/\p{L}+/gu) ?? [];
   const vocabulary = new Set();
   for (const lesson of lessons) {
@@ -683,7 +1053,7 @@ test('later lessons have twelve reinforcement cards and listening that use taugh
     if (introCurriculum[lesson.id]) continue;
     const { translationSets, listening } = lessonCurriculum[lesson.id];
     const cards = translationSets.flatMap(set => set.cards);
-    assert.equal(cards.length, 12, lesson.title);
+    assert.equal(cards.length, expectedPhrases(lesson) - 6, lesson.title);
     assert.ok(listening.length > 0, lesson.title);
     for (const card of cards) {
       assert.ok(lesson.cards.some(original => original.id === card.sourceId));
@@ -730,17 +1100,17 @@ function completeLessons(ready, group) {
 }
 
 test('require 31 out of 36 on time and retain the exact missed phrases', () => {
-  const ids = drawCheckpoint(firstCheckpoint).map(card => card.id);
+  const ids = drawCheckpoint(standardCheckpoint).map(card => card.id);
   for (const score of [30, 31, 36]) {
-    const state = completedFirstBlock();
+    const state = readyForCheckpoint(standardCheckpoint);
     const answers = ids.map((id, index) => ({ id, grade: index < score ? 'correct' : 'incorrect' }));
-    const session = { key: firstCheckpoint.id, title: 'Checkpoint 1', mode: 'test', ids, answers, startedAt: 100, questionStartedAt: 500 };
+    const session = { key: standardCheckpoint.id, title: `Checkpoint ${standardCheckpoint.number}`, mode: 'test', ids, answers, startedAt: 100, questionStartedAt: 500 };
     assert.equal(finishCheckpoint(state, session, 1000), true);
     const restored = migrateStudyState(structuredClone(state));
-    assert.equal(isCheckpointCompleted(restored, firstCheckpoint), score >= 31);
+    assert.equal(isCheckpointCompleted(restored, standardCheckpoint), score >= 31);
     assert.deepEqual(new Set(reviewCards(restored, 1000).map(item => item.id)), new Set(ids.slice(score)));
-    restored.results[firstCheckpoint.id].timedOut = true;
-    assert.equal(isCheckpointCompleted(restored, firstCheckpoint), false);
+    restored.results[standardCheckpoint.id].timedOut = true;
+    assert.equal(isCheckpointCompleted(restored, standardCheckpoint), false);
   }
 });
 
@@ -885,7 +1255,7 @@ test('merge old lesson two results and resume at the next retained combination',
   old.sessions['day1-combine'] = { ids: combineIds, answers: combineIds.slice(0, 2).map(answer), draft: 'Mi chiamo' };
   const halfway = migrateStudyState(structuredClone(old));
   const resumed = halfway.sessions['day1-actions'];
-  assert.equal(resumed.ids.length, 12);
+  assert.equal(resumed.ids.length, 44);
   assert.equal(resumed.answers.length, 10);
   assert.equal(resumed.ids[10], 'day1-combine-4');
   assert.deepEqual(resumed.credited, old.results['lesson-2'].answers);
@@ -1007,7 +1377,7 @@ test('retry every unassisted miss after the full translation or dictation queue,
     const session = { mode: set.mode ?? 'lesson', ids: set.cards.map(({ id }) => id), answers: [] };
     if (set === sets[0]) extendTranslationSession(state, sets, set.id, session);
     const firstPass = [...session.ids];
-    assert.equal(firstPass.length, 18);
+    assert.equal(firstPass.length, 50);
     const [wrong, helped, skipped] = firstPass;
     addSessionAnswer(session, { id: wrong, grade: 'incorrect' });
     addSessionAnswer(session, { id: helped, grade: 'correct', hint: true });
